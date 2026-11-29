@@ -21,7 +21,7 @@ Select the project CPython 3.12 kernel and use **Restart Kernel → Run All**. T
 | [Clock Ramsey with transport](ramsey_clock_transport.ipynb) | Move to an interaction zone, align AWG and DDS outputs and inspect the return trajectory | `output/ramsey_clock_transport/` |
 | [¹⁷¹Yb global-RF tune-up](yb171_global_rf_tuneup.ipynb) | Design and analyze RF, clock, Rydberg and two-qubit experiments | `output/yb171_tuneup/` |
 | [Advanced hybrid control](hybrid_from_scratch.ipynb) | Combine native components, two-qubit RB, disk compilation, joint readout and durable shot records | `output/tutorial_from_scratch/` |
-| [中文版：原生 MOT、GM 冷却、态制备与 578 nm 钟谱](native_mot_clock_zh.ipynb) | Integrate atom-control sources and its device database with a Spectrum clock probe in one shot | `output/native_lab_tutorial/` |
+| [中文版：把原生 ARTIQ 原子制备接到 Spectrum 门序列前](native_mot_clock_zh.ipynb) | Sweep the native MOT compression time, then run GM, optical pumping, a fixed Spectrum pulse and 399 nm readout in one shot. Requires a local `atom-control/artiq-master` checkout. | `output/native_lab_tutorial/mot_sweep/` |
 | [中文版：单卡 Spectrum 调试 578 nm 钟谱探测脉冲](spectrum_clock_578_zh.ipynb) | Inspect a five-frequency AWG scan and play a center-frequency burst on a standalone card for scope checks | `output/spectrum_clock_578/` |
 | [中文版：Kasli TTL 触发单卡 Spectrum](artiq_spectrum_single_ttl_clock_zh.ipynb) | Compile a two-pulse AWG waveform offline; explicitly opt in to one hardware shot with an internal PLL and an EXT0 edge | No default output; hardware sessions write receipts |
 | [中文版：Kasli 双 TTL 触发两张 Spectrum 卡](artiq_spectrum_dual_ttl_clock_zh.ipynb) | One shot: ttl20 → spcm0, ttl21 → spcm1; independent internal PLLs, no claim of phase alignment | No default output; hardware sessions write receipts |
@@ -63,7 +63,8 @@ Advanced hybrid uses an illustrative CZ and synthetic RB results. Replace the ga
 | Yb tune-up | [build_yb171_tuneup_notebook.py](../../scripts/build_yb171_tuneup_notebook.py) |
 | Advanced hybrid | [build_hybrid_tutorial.py](../../scripts/build_hybrid_tutorial.py) |
 | [Runtime Python calls (Chinese)](exp_call_zh.ipynb) | [build_exp_call_tutorial.py](../../scripts/build_exp_call_tutorial.py) |
-| Native MOT and 578 nm spectroscopy (Chinese) | [build_native_lab_tutorial.py](../../scripts/build_native_lab_tutorial.py) |
+| [Per-shot Python callbacks (Chinese)](before_shot_zh.ipynb) | [build_before_shot_tutorial.py](../../scripts/build_before_shot_tutorial.py) |
+| Native MOT compression sweep (Chinese) | [build_native_lab_tutorial.py](../../scripts/build_native_lab_tutorial.py) and [lab stage source](../../examples/artiq_spectrum/atom_preparation.py) |
 | Two-card TTL scope test (Chinese) | [build_dual_ttl_tutorial.py](../../scripts/build_dual_ttl_tutorial.py) |
 | Standalone Spectrum clock probe (Chinese) | [build_spectrum_clock_tutorial.py](../../scripts/build_spectrum_clock_tutorial.py) |
 

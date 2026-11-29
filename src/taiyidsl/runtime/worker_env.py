@@ -16,7 +16,7 @@ from pathlib import Path
 
 from taiyidsl import __version__
 
-PROTOCOL = 2
+PROTOCOL = 4
 LAUNCHER_ENV = "TAIYIDSL_ARTIQ_PYTHON"
 
 

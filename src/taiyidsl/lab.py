@@ -520,16 +520,37 @@ class LabConfig:
             }
         return experiment, setup
 
-    def compile(self, experiment, **options):
-        """Compile using the experiment's captured Qubit calibration values."""
+    def compile(self, experiment, *, summary=None, timing=None, **options):
+        """Compile captured calibrations and show a timing summary in a notebook.
+
+        Set summary=True to print the summary in a script, False to suppress
+        it. Optional timing references use the estimate_duration() field names.
+        """
+        from .compiler.duration import (
+            SUPPORTED_BACKENDS,
+            compilation_summary,
+            timing_reference,
+        )
         from .compiler.pipeline import compile_experiment
+        from .notebook import in_notebook
 
         if "backend" in options:
             raise TypeError("Set backend on LabConfig, not in compile options")
+        if summary is not None and type(summary) is not bool:
+            raise TypeError("summary must be True, False or None")
         experiment, setup = self._compilation_inputs(experiment)
-        return compile_experiment(
+        compiled = compile_experiment(
             experiment, setup, self.signal_map, backend=self.backend, **options
         )
+        if timing is not None:
+            compiled._duration_reference = timing_reference(
+                timing, compiled.host_execution_plan
+            )
+        if compiled._backend.name in SUPPORTED_BACKENDS and (
+            summary or (summary is None and in_notebook())
+        ):
+            print(compilation_summary(compiled))
+        return compiled
 
     def compile_stream(self, experiment, *, directory, **options):
         """Compile complete disk-backed chunks without retaining all point IR."""

@@ -8,6 +8,7 @@ import traceback
 from pathlib import Path
 
 from ._cleanup import run_cleanup
+from .host_call_protocol import remote_calls, send_message
 from .worker import Worker
 from .worker_env import inspect_worker
 
@@ -40,7 +41,26 @@ def serve(mode, spectrum, incoming, protocol):
                 worker = Worker(config, path.parent)
                 reply(worker.connect())
             elif worker is not None and command["command"] == "run":
-                reply(worker.run(command["directory"]))
+                run_id = command["run_id"]
+                callback = (
+                    remote_calls(run_id, incoming, protocol)
+                    if command.get("host_calls")
+                    else None
+                )
+
+                def report(stage, point=None, shot=None):
+                    send_message(
+                        protocol,
+                        {
+                            "event": "progress",
+                            "run_id": run_id,
+                            "stage": stage,
+                            "point": point,
+                            "shot": shot,
+                        },
+                    )
+
+                reply(worker.run(command["directory"], callback, report))
             else:
                 raise ValueError("Invalid hardware worker command or session state")
     except BaseException as error:

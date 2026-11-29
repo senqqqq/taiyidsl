@@ -297,6 +297,8 @@ def compose_native_source(compiled, native, source, epochs):
     program = GeneratedProgram.parse(source)
     tree, generated, methods = program.tree, program.experiment, program.methods
     reserved = sorted(set(methods) - {"build", "run"})
+    if compiled.host_execution_plan.get("calls"):
+        reserved.append("_taiyi_host_call")
     frame_names = sorted(
         {
             name

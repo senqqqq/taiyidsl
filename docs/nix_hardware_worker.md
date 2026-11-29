@@ -28,6 +28,8 @@ hashes from `uv.lock`. The native driver remains a host prerequisite.
 
 The first check compares the installed Python source fingerprint and protocol
 with the host, checks package locations/versions and locates LLD and LLVM strip.
+Live session progress uses worker protocol 4. After updating the host, rebuild
+the separate worker from the same checkout and run the check above.
 It does not import the Spectrum SDK, load its native library or open a card.
 For ARTIQ-only sessions use `--artiq-only`. To test the native library **without
 calling its functions**, run:

@@ -14,6 +14,7 @@ from ..dsl.values import SweepParameter, sweep_parameter_group
 from ..ir import CompileError
 from ..native.declarations import split_native_body
 from .chunking import build_execution_plan
+from .host_calls import extract_host_calls
 from .shared_fields import validate_shared_fields
 
 
@@ -65,10 +66,10 @@ def _parameter_references(value):
 
 def _snapshot_inputs(experiment, setup, signal_map, backend, calibration):
     target = copy.deepcopy(get_backend(backend))
-    if (
-        len(experiment.root.children) != 1
-        or experiment.root.children[0].kind != "average"
-    ):
+    root, calls = extract_host_calls(experiment.root)
+    if calls and not target.supports_host_calls:
+        raise CompileError(f"Backend {target.name} does not support exp.call")
+    if len(root.children) != 1 or root.children[0].kind != "average":
         raise CompileError("Experiment requires exactly one top-level average block")
     if len(experiment._stack) != 1:
         raise CompileError("Cannot compile an experiment while a builder block is open")
@@ -80,7 +81,7 @@ def _snapshot_inputs(experiment, setup, signal_map, backend, calibration):
         setup.calibration = copy.deepcopy(dict(calibration))
         setup.__post_init__()
     mapping = SignalMap(copy.deepcopy(dict(signal_map)))
-    root = copy.deepcopy(experiment.root)
+    root = copy.deepcopy(root)
     target.capabilities.validate(root, setup)
     target.validate_setup(setup, mapping)
     validate_shared_fields(root, setup, mapping, experiment.qubits)
@@ -88,7 +89,7 @@ def _snapshot_inputs(experiment, setup, signal_map, backend, calibration):
         pulse.sample_digest: pulse.sample_asset()
         for pulse in source_sample_pulses(root)
     }
-    return target, setup, mapping, root
+    return target, setup, mapping, root, calls
 
 
 def _parse_sweeps(root):
@@ -119,7 +120,7 @@ def _parse_sweeps(root):
 def prepare_compilation(
     experiment, setup, signal_map, backend, calibration, max_points
 ):
-    target, setup, mapping, root = _snapshot_inputs(
+    target, setup, mapping, root, calls = _snapshot_inputs(
         experiment, setup, signal_map, backend, calibration
     )
     average, body, groups, sweep_nodes = _parse_sweeps(root)
@@ -131,6 +132,8 @@ def prepare_compilation(
     if count > max_points:
         raise CompileError("Sweep exceeds max_points")
     plan = build_execution_plan(axis_parameters, sweep_nodes, average)
+    if calls:
+        plan.update(schema_version=2, calls=calls)
     if plan.get("chunk_policy") == "auto" and target.name != "artiq_spectrum":
         raise CompileError("Automatic chunk capacity currently requires artiq_spectrum")
     return CompilationInputs(

@@ -25,10 +25,30 @@ def main():
     socket.socket.connect = socket.socket.connect_ex = blocked
     from artiq.master import worker_db
 
-    from taiyidsl.runtime.worker_entry import main as entry
+    from taiyidsl.runtime import worker_entry
+    from taiyidsl.runtime.worker import Worker
+
+    class InjectedWorker(Worker):
+        def connect(self):
+            return {**super().connect(), "execution_mode": "injected_sdk"}
+
+        def run(self, directory, callback=None, progress=None):
+            return {
+                **super().run(directory, callback, progress),
+                "execution_mode": "injected_sdk",
+                "hardware_executed": False,
+            }
+
+    worker_entry.Worker = InjectedWorker
 
     case = os.environ["TAIYIDSL_TEST_CASE"]
     events = Path(os.environ["TAIYIDSL_TEST_EVENTS"])
+    if case == "bench_host_calls" and importlib.util.find_spec("spcm") is None:
+        # The Windows compile-only installation has ARTIQ but no Spectrum SDK.
+        # This test supplies all SDK symbols below and exercises the run protocol.
+        from taiyidsl.runtime import worker_env
+
+        worker_entry.inspect_worker = lambda **kwargs: worker_env.identity()
 
     def record(event):
         with events.open("a", encoding="utf-8") as stream:
@@ -101,7 +121,7 @@ def main():
 
     worker_db.DeviceManager = Devices
     sys.argv = [sys.argv[0], "serve", "--spectrum"]
-    entry()
+    worker_entry.main()
 
 
 if __name__ == "__main__":

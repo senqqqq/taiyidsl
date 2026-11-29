@@ -15,6 +15,7 @@ Select the project CPython 3.12 kernel and use **Restart Kernel → Run All**. T
 
 | Notebook | What you can inspect | Local outputs |
 |---|---|---|
+| [偏压扫描与运行时 Python 调用](exp_call_zh.ipynb) | Estimate the scan duration, follow live progress and inspect the receipts for a complete scan and a failed bias change. | `output/host_call_demo/` |
 | [Plain Ramsey and clock Ramsey](ramsey_clock_plain.ipynb) | Build an experiment from device databases and wiring, then inspect pulse timing and DAC samples | `output/plain_ramsey/` |
 | [Ramsey with reusable operations](ramsey_clock_walkthrough.ipynb) | Express the same experiments with reusable RF π/2 and clock 2π operations | `output/simple_ramsey/` |
 | [Clock Ramsey with transport](ramsey_clock_transport.ipynb) | Move to an interaction zone, align AWG and DDS outputs and inspect the return trajectory | `output/ramsey_clock_transport/` |
@@ -61,6 +62,7 @@ Advanced hybrid uses an illustrative CZ and synthetic RB results. Replace the ga
 | Transport | [build_clock_transport_tutorial.py](../../scripts/build_clock_transport_tutorial.py) |
 | Yb tune-up | [build_yb171_tuneup_notebook.py](../../scripts/build_yb171_tuneup_notebook.py) |
 | Advanced hybrid | [build_hybrid_tutorial.py](../../scripts/build_hybrid_tutorial.py) |
+| [Runtime Python calls (Chinese)](exp_call_zh.ipynb) | [build_exp_call_tutorial.py](../../scripts/build_exp_call_tutorial.py) |
 | Native MOT and 578 nm spectroscopy (Chinese) | [build_native_lab_tutorial.py](../../scripts/build_native_lab_tutorial.py) |
 | Two-card TTL scope test (Chinese) | [build_dual_ttl_tutorial.py](../../scripts/build_dual_ttl_tutorial.py) |
 | Standalone Spectrum clock probe (Chinese) | [build_spectrum_clock_tutorial.py](../../scripts/build_spectrum_clock_tutorial.py) |
@@ -82,6 +84,7 @@ uv run --locked --group notebooks python scripts/execute_hybrid_tutorial.py --so
 uv run --locked --group notebooks python scripts/execute_hybrid_tutorial.py --source docs/tutorials/ramsey_clock_transport.ipynb --output output/ramsey_clock_transport/execution --semantics
 uv run --locked --group notebooks python scripts/execute_hybrid_tutorial.py --source docs/tutorials/yb171_global_rf_tuneup.ipynb --output output/yb171_tuneup/execution --semantics
 uv run --locked --group notebooks python scripts/execute_hybrid_tutorial.py --source docs/tutorials/hybrid_from_scratch.ipynb --output output/tutorial_from_scratch/execution
+uv run --locked --group notebooks python scripts/execute_hybrid_tutorial.py --source docs/tutorials/exp_call_zh.ipynb --output output/host_call_demo/execution
 ```
 
 Read the executed notebook, static HTML and `notebook_verification.json` with the actual source hash, kernel and outcome. `--semantics` adds a kernel-local verification cell and records `tutorial_semantics.json` outside the published notebook. Compare both introductory styles without rerunning them:

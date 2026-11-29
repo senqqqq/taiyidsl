@@ -33,8 +33,16 @@ def test_sequence_report_counts_distinct_trigger_lines(tmp_path, shared, count):
     assert report["points"][0]["trigger_pulses"] == count
 
 
-@pytest.mark.parametrize("scope,loads", [("global", 4), ("chunk", 2)])
-def test_exported_chunk_bridge_executes_the_shared_plan(tmp_path, scope, loads):
+@pytest.mark.parametrize(
+    "scope,mode,loads",
+    [
+        ("global", "cyclic", 4),
+        ("chunk", "cyclic", 2),
+        ("global", "sequential", 2),
+        ("chunk", "sequential", 2),
+    ],
+)
+def test_exported_chunk_bridge_executes_the_shared_plan(tmp_path, scope, mode, loads):
     from test_spectrum_backend import lab
     from test_spectrum_contracts import _bridge_cards, _exported_bridge
 
@@ -43,7 +51,11 @@ def test_exported_chunk_bridge_executes_the_shared_plan(tmp_path, scope, loads):
     q = Qubit("q")
     exp = Experiment("resident_chunks", [q])
     amplitude = SweepParameter("amplitude", [0.1, 0.2, 0.3, 0.4], "dimensionless")
-    with exp.average(2, scope=scope), exp.sweep(amplitude, chunks=2), exp.realtime():
+    with (
+        exp.average(2, mode=mode, scope=scope),
+        exp.sweep(amplitude, chunks=2),
+        exp.realtime(),
+    ):
         with exp.triggered_sequence(group="g"):
             trigplay(q.rf, Square(400 * ns, frequency=30_000, amplitude=amplitude))
     compiled = lab().compile(exp)
@@ -70,6 +82,7 @@ def test_exported_chunk_bridge_executes_the_shared_plan(tmp_path, scope, loads):
     assert observed == list(compiled.execution_order())
     assert sum(r["receipt"]["uploaded"] for r in instance.spectrum_receipts) == loads
     assert all(sum(item == (name, "upload") for item in log) == loads for name in cards)
+    assert compiled.estimate_duration()["estimated_uploads"] == loads * len(cards)
     for bank in instance.spectrum_manifest["banks"]:
         for group in bank["groups"]:
             for name, item in group["cards"].items():

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import copy
+import inspect
 import json
 from contextlib import contextmanager
 from types import MappingProxyType
@@ -58,6 +59,7 @@ class Experiment:
         self.root = Node("experiment", source=_source())
         self._stack = [self.root]
         self._average_defined = False
+        self._call_bindings = []
 
     @property
     def parameters(self):
@@ -76,17 +78,55 @@ class Experiment:
         node = Node(kind, params, source=_source())
         self._stack[-1].children.append(node)
         self._stack.append(node)
+        binding_count = len(self._call_bindings)
         token = _active.set(self)
         try:
             yield node
         except BaseException:
             self._stack[-2].children.remove(node)
+            del self._call_bindings[binding_count:]
             if kind == "average":
                 self._average_defined = False
             raise
         finally:
             self._stack.pop()
             _active.reset(token)
+
+    def call(self, fn, /, *args, **kwargs):
+        """Register a synchronous host call at this loop prefix for session.run."""
+        parent = self._stack[-1]
+        if _active.get() not in (None, self) or parent.kind not in {
+            "experiment",
+            "average",
+            "sweep",
+        }:
+            raise ValueError(
+                f"exp.call requires a host scope outside realtime at {_source()}"
+            )
+        if any(child.kind != "host_call" for child in parent.children):
+            raise ValueError(
+                f"exp.call must precede the loop or shot body at {_source()}"
+            )
+        if not callable(fn) or any(
+            check(target)
+            for target in (fn, getattr(fn, "__call__", None))
+            for check in (
+                inspect.iscoroutinefunction,
+                inspect.isasyncgenfunction,
+                inspect.isgeneratorfunction,
+            )
+        ):
+            raise TypeError("exp.call requires a synchronous Python callable")
+        site = len(self._call_bindings)
+        name = getattr(fn, "__qualname__", type(fn).__qualname__)
+        parent.children.append(
+            Node(
+                "host_call",
+                {"id": site, "name": name, "args": args, "kwargs": kwargs},
+                source=_source(),
+            )
+        )
+        self._call_bindings.append(fn)
 
     def average(self, shots, mode="cyclic", execution="host", *, scope="global"):
         _reject_section_boundary("average")

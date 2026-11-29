@@ -8,10 +8,15 @@ import queue
 import subprocess
 import threading
 import uuid
+from functools import partial
 from pathlib import Path
 
+from .._artifact_io import atomic_json
+from ..host_calls import bound_calls
 from . import worker_env
 from ._cleanup import run_cleanup
+from .host_call_protocol import receive_run, send_message
+from .progress import RunProgress
 
 
 def _stop_process(process, *, force):
@@ -68,23 +73,27 @@ class HardwareSession:
         self._messages = queue.Queue()
         self._stderr = None
         self._reader = None
+        self._run_lock = threading.Lock()
         self.directory = None
         self.observed = None
 
+    def _read_message(self, timeout):
+        try:
+            line = self._messages.get(timeout=timeout)
+        except queue.Empty as exc:
+            raise TimeoutError(
+                "ARTIQ worker did not respond; execution state is unknown"
+            ) from exc
+        if not line:
+            raise RuntimeError(
+                f"ARTIQ worker exited; execution state is unknown. "
+                f"See {self.directory / 'worker.log'}"
+            )
+        return json.loads(line)
+
     def _receive(self, timeout):
         try:
-            try:
-                line = self._messages.get(timeout=timeout)
-            except queue.Empty as exc:
-                raise TimeoutError(
-                    "ARTIQ worker did not respond; execution state is unknown"
-                ) from exc
-            if not line:
-                raise RuntimeError(
-                    f"ARTIQ worker exited; execution state is unknown. "
-                    f"See {self.directory / 'worker.log'}"
-                )
-            response = json.loads(line)
+            response = self._read_message(timeout)
             if not response.get("ok"):
                 raise RuntimeError(response.get("error", "Hardware worker failed"))
             return response["result"]
@@ -162,10 +171,33 @@ class HardwareSession:
             raise
         return self
 
-    def run(self, compiled):
-        if self._process is None or self._process.poll() is not None:
-            raise RuntimeError("Session is not connected")
+    def run(self, compiled, *, progress="auto"):
+        """Execute the plan, updating cell progress at confirmed worker boundaries."""
+        if not self._run_lock.acquire(blocking=False):
+            raise RuntimeError("This session already has an active run")
+        try:
+            if self._process is None or self._process.poll() is not None:
+                raise RuntimeError("Session is not connected")
+            tracker = RunProgress(
+                compiled,
+                progress,
+                execution_mode=(self.observed or {}).get("execution_mode", "hardware"),
+            )
+            try:
+                return self._run(compiled, tracker)
+            except BaseException as error:
+                run_cleanup(
+                    [("display failed run", partial(tracker.fail, error))],
+                    primary_error=error,
+                )
+                raise
+        finally:
+            self._run_lock.release()
+
+    def _run(self, compiled, tracker):
+        tracker.stage("preflight")
         compiled.assert_integrity()
+        invoke = bound_calls(compiled)
         authoring = compiled.metadata.get("device_setup", {})
         if (
             authoring.get("descriptor") != self.lab.setup._descriptor
@@ -178,23 +210,71 @@ class HardwareSession:
                 "acquisition data cannot be invented"
             )
         export = self.directory / f"run_{uuid.uuid4().hex}"
+        tracker.stage("exporting")
         compiled.export(export)
+        receipt_path = export / "execution_receipt.json"
         try:
-            self._process.stdin.write(
-                json.dumps({"command": "run", "directory": str(export)}) + "\n"
-            )
-            self._process.stdin.flush()
+            request = {
+                "command": "run",
+                "directory": str(export),
+                "run_id": export.name,
+                "host_calls": invoke is not None,
+            }
+            send_message(self._process.stdin, request)
             # Long experiments intentionally have no arbitrary timeout.
-            result = self._receive(None)
+            response = receive_run(
+                export.name,
+                compiled,
+                invoke,
+                self._read_message,
+                self._process.stdin,
+                tracker,
+            )
+            if not response.get("ok"):
+                raise RuntimeError(response.get("error", "Hardware worker failed"))
+            result = response["result"]
+            tracker.validate_receipt(result)
         except BaseException as error:
+            reason = str(error)
+
+            def record_failure():
+                confirmed = tracker.confirmed_shots()
+                if receipt_path.is_file():
+                    receipt = json.loads(receipt_path.read_text(encoding="utf-8"))
+                    recorded = receipt["completed_shots"]
+                    if recorded[: len(confirmed)] != confirmed:
+                        raise RuntimeError(
+                            "Worker partial receipt differs from progress"
+                        )
+                    for key in recorded[len(confirmed) :]:
+                        tracker.completed(key["point"], key["shot"])
+                else:
+                    receipt = {
+                        "status": "failed",
+                        "error": reason,
+                        "completed_shots": confirmed,
+                        "execution_state": "unknown",
+                        "physical_acceptance": "not_verified",
+                    }
+                receipt["execution_mode"] = (self.observed or {}).get(
+                    "execution_mode", "hardware"
+                )
+                if receipt["execution_mode"] != "hardware":
+                    receipt["hardware_executed"] = False
+                receipt["timing"] = tracker.timing()
+                atomic_json(receipt_path, receipt)
+
             run_cleanup(
-                [("failed hardware session", lambda: self.close(force=True))],
+                [
+                    ("failed hardware session", lambda: self.close(force=True)),
+                    ("partial execution receipt", record_failure),
+                ],
                 primary_error=error,
             )
             raise
-        (export / "execution_receipt.json").write_text(
-            json.dumps(result, indent=2), encoding="utf-8"
-        )
+        result["timing"] = tracker.timing()
+        atomic_json(receipt_path, result)
+        tracker.finish(result)
         return result
 
     def close(self, *, force=False):

@@ -11,7 +11,9 @@ import uuid
 from contextlib import contextmanager
 from pathlib import Path
 
+from .._artifact_io import atomic_json
 from ..config.spectrum import EXTERNAL_REFERENCE, hybrid_output_basis
+from ..host_calls import HostCallSchedule, missing_binding_message
 from ..sample_assets import expand_sample_manifest
 from ._cleanup import run_cleanup
 
@@ -19,17 +21,28 @@ from ._cleanup import run_cleanup
 class ReceiptOnlyAdapter:
     """Host loop bookkeeping for experiments without DSL acquisitions."""
 
-    def __init__(self):
+    def __init__(self, progress=None, card_points=()):
         self.completed = []
+        self.progress = progress
+        self.card_points = card_points
+        self.position = (None, None)
+
+    def stage(self, name):
+        if self.progress is not None:
+            self.progress(name, *self.position)
 
     def before_shot(self, point, shot):
-        pass
+        self.position = (point, shot)
+        self.stage("preparing" if point in self.card_points else "executing")
 
     def after_shot(self, point, shot):
         self.completed.append({"point": point, "shot": shot})
+        if self.progress is not None:
+            self.progress("shot_completed", point, shot)
 
     def finish(self):
-        pass
+        self.position = (None, None)
+        self.stage("finishing")
 
 
 def native_source_roots(plan):
@@ -166,9 +179,9 @@ class Worker:
             "cards": observed,
         }
 
-    def run(self, directory):
+    def run(self, directory, callback=None, progress=None):
         try:
-            return self._run(directory)
+            return self._run(directory, callback, progress)
         except BaseException as error:
             if self.runner is not None:
                 run_cleanup(
@@ -177,24 +190,29 @@ class Worker:
                 )
             raise
 
-    def _run(self, directory):
-        from artiq.language.environment import ProcessArgumentManager
-
-        from .spectrum.awg import _preflight_contract, _validate_calibration
-
+    def _run(self, directory, callback, progress):
+        if progress is not None:
+            progress("preflight")
         root = Path(directory).resolve(strict=True)
         source = root / "experiment.py"
-        manifest = expand_sample_manifest(
-            json.loads((root / "manifest.json").read_text(encoding="utf-8"))
-        )
-        # Refuse acquisition-bearing exports even if invoked outside public API.
         plan = json.loads((root / "compiled.json").read_text(encoding="utf-8"))
+        host_plan = plan.get("host_execution_plan", {})
+        if host_plan.get("calls") and callback is None:
+            raise ValueError(missing_binding_message(host_plan["calls"][0]))
+        # Refuse acquisition-bearing exports even if invoked outside public API.
         if any(
             event["kind"] == "acquire"
             for point in plan["points"]
             for event in point["logical_events"]
         ):
             raise ValueError("No detector result adapter is configured")
+        from artiq.language.environment import ProcessArgumentManager
+
+        from .spectrum.awg import _preflight_contract, _validate_calibration
+
+        manifest = expand_sample_manifest(
+            json.loads((root / "manifest.json").read_text(encoding="utf-8"))
+        )
         # Check all cards and their declared calibration policy before any generated
         # initialization kernel, upload or native build can run.
         policies = {
@@ -232,17 +250,63 @@ class Worker:
             arguments = ProcessArgumentManager({})
             experiment = module.GeneratedExperiment((self.manager, None, arguments, {}))
             arguments.check_unprocessed_arguments()
-            result_adapter = ReceiptOnlyAdapter()
+            card_points = {
+                item["index"]
+                for item in manifest.get("points", [])
+                if item.get("groups")
+            }
+            result_adapter = ReceiptOnlyAdapter(progress, card_points)
             experiment.result_adapter = result_adapter
+            if progress is not None:
+                # Wrap the host's invocation, keeping the original bound kernel
+                # (including its ARTIQ compilation/submission path) intact.
+                initialize = experiment.initialize_devices
+
+                def initialize_devices():
+                    progress("initializing")
+                    return initialize()
+
+                experiment.initialize_devices = initialize_devices
+            if host_plan.get("calls"):
+                experiment._taiyi_host_call = HostCallSchedule(
+                    host_plan, [p["axis_indices"] for p in plan["points"]]
+                ).dispatch(callback)
             if (
                 manifest.get("backend") == "artiq_spectrum"
                 or "points" in manifest
                 and any(p.get("groups") for p in manifest["points"])
             ):
                 experiment.spectrum_runner = self.runner
-            experiment.run()
+            if self.runner is not None and progress is not None:
+                self.runner.on_stage = result_adapter.stage
+            try:
+                experiment.run()
+            except BaseException as error:
+                if progress is not None or host_plan.get("calls"):
+                    receipt = {
+                        "status": "failed",
+                        "completed_shots": result_adapter.completed,
+                        "error": str(error),
+                        "physical_acceptance": "not_verified",
+                    }
+                    run_cleanup(
+                        [
+                            (
+                                "write partial run receipt",
+                                lambda: atomic_json(
+                                    root / "execution_receipt.json", receipt
+                                ),
+                            )
+                        ],
+                        primary_error=error,
+                    )
+                raise
+            finally:
+                if self.runner is not None and progress is not None:
+                    self.runner.on_stage = None
             return {
                 "status": "completed",
+                "execution_mode": "hardware",
                 "hardware_executed": True,
                 "physical_acceptance": "not_verified",
                 "measurement_data": None,

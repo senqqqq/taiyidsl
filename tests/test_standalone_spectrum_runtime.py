@@ -131,6 +131,9 @@ def test_standalone_launch_once_per_shot_and_confirm_end(
         else:
             assert card.active[(0, "amp")] == 0
             assert sdk.log.count("write_to_card") == 4
+            assert compiled.estimate_duration()["estimated_uploads"] == sdk.log.count(
+                "write_to_card"
+            )
             assert sdk.log.count("reset") == 4
             assert not any(
                 isinstance(item, tuple) and item[0] == "stop_level" for item in sdk.log
@@ -141,15 +144,20 @@ def test_standalone_launch_once_per_shot_and_confirm_end(
         session.run(compiled)
 
 
-def test_repeated_awg_shots_rearm_one_resident_entry(tmp_path, monkeypatch):
+@pytest.mark.parametrize("frequencies,loads", [((10,), 1), ((10, 10, 11, 10), 5)])
+def test_repeated_awg_shots_reuse_resident_entries(
+    tmp_path, monkeypatch, frequencies, loads
+):
     monkeypatch.chdir(tmp_path)
-    lab, compiled = shot_input("awg", frequencies=(10,))
+    lab, compiled = shot_input("awg", frequencies=frequencies)
     sdk, _ = awg_sdk()
     with StandaloneSpectrumSession(lab, sdk=sdk) as session:
         receipt = session.run(compiled)
-    assert len(receipt["completed_shots"]) == 2
-    assert sdk.log.count(("card_mode", sdk.SPC_REP_STD_SEQUENCE)) == 1
-    assert sdk.log.count(("cmd", sdk.M2CMD_CARD_FORCETRIGGER)) == 2
+    actual = sdk.log.count(("card_mode", sdk.SPC_REP_STD_SEQUENCE))
+    assert actual == compiled.estimate_duration()["estimated_uploads"] == loads
+    shots = len(frequencies) * 2
+    assert len(receipt["completed_shots"]) == shots
+    assert sdk.log.count(("cmd", sdk.M2CMD_CARD_FORCETRIGGER)) == shots
 
 
 @pytest.mark.parametrize("fail_dma", [False, True])

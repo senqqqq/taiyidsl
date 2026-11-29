@@ -286,6 +286,10 @@ def compile_stream(
     """Compile and validate every chunk offline before publishing an artifact."""
     from .pipeline import compile_experiment
 
+    if experiment._call_bindings:
+        raise CompileError(
+            "compile_stream cannot replay exp.call; use lab.compile and session.run"
+        )
     if type(host_memory_budget_bytes) is not int or host_memory_budget_bytes < 1:
         raise ValueError("host_memory_budget_bytes must be a positive integer")
     name = backend if isinstance(backend, str) else backend.name

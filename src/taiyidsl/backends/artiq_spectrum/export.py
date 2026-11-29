@@ -417,6 +417,15 @@ class GeneratedExperiment(_MODULE.GeneratedExperiment):
              "execution_index": len(self.spectrum_receipts)}
         )
 '''
+    if compiled.host_execution_plan.get("calls") and any(
+        point["groups"] for point in manifest["points"]
+    ):
+        bridge += """
+    def _validate_target(self):
+        super()._validate_target()
+        if not callable(getattr(self.spectrum_runner, "run_point", None)):
+            raise RuntimeError("Configure SpectrumRunner before a hybrid shot")
+"""
     (output / "experiment.py").write_text(bridge, encoding="utf-8")
     ast.parse(bridge)
     report_path = output / "sequence_report.json"

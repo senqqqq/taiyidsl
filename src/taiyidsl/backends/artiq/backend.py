@@ -25,6 +25,7 @@ from taiyidsl.ir import CompileError, PhysicalPlan, ScheduledEvent
 
 
 class ArtiqBackend(Backend):
+    supports_host_calls = True
     name = "artiq"
     version = "10"
     target = "ARTIQ 9 / AD9910 / TTL"

@@ -145,6 +145,8 @@ def test_exported_host_bridge_returns_with_live_hold_and_aborts_kernel_failure(
     runner, cards, native_card, log = _mixed_runner(manifest)
     program = manifest["points"][0]["groups"][0]["cards"]["C"]["program"]
     instance.spectrum_runner = runner
+    stages = []
+    runner.on_stage = stages.append
     instance._validate_target = instance.initialize_devices = lambda: None
     completed = []
     finished = []
@@ -175,6 +177,13 @@ def test_exported_host_bridge_returns_with_live_hold_and_aborts_kernel_failure(
         assert len(completed) == 2
         assert finished == [True]
         assert len(instance.spectrum_receipts) == 2
+        # Two AWG bank uploads, then one DDS submission on each of two shots.
+        actual = stages.count("uploading")
+        assert (
+            actual
+            == compiled_transport[0].estimate_duration()["estimated_uploads"]
+            == 4
+        )
         _assert_hold(native_card, program)
 
         def failed_kernel(point):

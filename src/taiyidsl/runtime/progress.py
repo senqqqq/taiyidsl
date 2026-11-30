@@ -18,6 +18,10 @@ _LABELS = {
     "preflight": "检查运行配置",
     "exporting": "导出实验",
     "initializing": "初始化设备",
+    "camera_preparing": "配置相机与归档",
+    "camera_arming": "等待相机就绪",
+    "camera_draining": "等待在途图像和归档回执",
+    "shot_submitted": "提交当前 shot",
     "preparing": "准备当前 shot",
     "uploading": "上传设备程序",
     "arming": "准备触发",
@@ -158,6 +162,7 @@ class RunProgress:
         self.known_done = 0.0
         self.stage_name = "preflight"
         self.point = self.shot = self.site = None
+        self.last_submitted = None
         self.status = "running"
         self.error = None
         self.callback_failed = False
@@ -192,6 +197,8 @@ class RunProgress:
         self._accrue()
         if stage == "uploading":
             self.upload_count += 1
+        if stage == "shot_submitted":
+            self.last_submitted = {"point": point, "shot": shot}
         self.stage_name, self.point, self.shot, self.site = stage, point, shot, None
         self._publish()
 

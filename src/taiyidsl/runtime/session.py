@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import copy
+import hashlib
 import json
 import queue
 import subprocess
@@ -11,10 +12,11 @@ import uuid
 from functools import partial
 from pathlib import Path
 
-from .._artifact_io import atomic_json
+from .._artifact_io import atomic_json, canonical_bytes
 from ..host_calls import bound_calls
 from . import worker_env
 from ._cleanup import run_cleanup
+from .camera_binding import bound_camera
 from .host_call_protocol import receive_run, send_message
 from .progress import RunProgress
 
@@ -171,8 +173,12 @@ class HardwareSession:
             raise
         return self
 
-    def run(self, compiled, *, progress="auto"):
-        """Execute the plan, updating cell progress at confirmed worker boundaries."""
+    def run(self, compiled, *, progress="auto", cameras=None):
+        """Execute a plan, optionally binding its declared camera to a capture service.
+
+        Camera runs wait for readiness after initialization and for the archival
+        receipt at the end. Frame transmission does not gate individual shots.
+        """
         if not self._run_lock.acquire(blocking=False):
             raise RuntimeError("This session already has an active run")
         try:
@@ -184,7 +190,7 @@ class HardwareSession:
                 execution_mode=(self.observed or {}).get("execution_mode", "hardware"),
             )
             try:
-                return self._run(compiled, tracker)
+                return self._run(compiled, tracker, {} if cameras is None else cameras)
             except BaseException as error:
                 run_cleanup(
                     [("display failed run", partial(tracker.fail, error))],
@@ -194,7 +200,7 @@ class HardwareSession:
         finally:
             self._run_lock.release()
 
-    def _run(self, compiled, tracker):
+    def _run(self, compiled, tracker, cameras):
         tracker.stage("preflight")
         compiled.assert_integrity()
         invoke = bound_calls(compiled)
@@ -204,15 +210,27 @@ class HardwareSession:
             or authoring.get("databases") != self.lab.setup._database_sources
         ):
             raise ValueError("Compiled setup differs from the connected configuration")
-        if any(compiled.acquisition_plan(p.index) for p in compiled.points):
-            raise ValueError(
-                "This session has no detector adapter; "
-                "acquisition data cannot be invented"
-            )
+        plans = compiled.metadata.get("camera_plans", {})
+        camera_name = bound_camera(
+            plans,
+            cameras,
+            (
+                (event.kind, event.params)
+                for point in compiled.points
+                for event in point.logical_events
+            ),
+        )
         export = self.directory / f"run_{uuid.uuid4().hex}"
         tracker.stage("exporting")
         compiled.export(export)
         receipt_path = export / "execution_receipt.json"
+        capture = None
+        if camera_name is not None:
+            from .camera_client import CameraRun
+
+            capture = CameraRun(compiled, cameras, export.name, export)
+        submitted = False
+        hardware_complete = False
         try:
             request = {
                 "command": "run",
@@ -220,6 +238,16 @@ class HardwareSession:
                 "run_id": export.name,
                 "host_calls": invoke is not None,
             }
+            if capture is not None:
+                tracker.stage("camera_preparing")
+                capture.prepare()
+                request["camera"] = {
+                    "name": camera_name,
+                    "plan_sha256": hashlib.sha256(
+                        canonical_bytes(compiled.camera_plan(camera_name))
+                    ).hexdigest(),
+                }
+            submitted = True
             send_message(self._process.stdin, request)
             # Long experiments intentionally have no arbitrary timeout.
             response = receive_run(
@@ -229,13 +257,27 @@ class HardwareSession:
                 self._read_message,
                 self._process.stdin,
                 tracker,
+                camera=capture,
             )
             if not response.get("ok"):
                 raise RuntimeError(response.get("error", "Hardware worker failed"))
             result = response["result"]
             tracker.validate_receipt(result)
+            hardware_complete = True
+            if capture is not None:
+                result["hardware_status"] = "completed"
+                result["run_id"] = export.name
+                # Preserve the verified hardware outcome across slow or failed I/O.
+                atomic_json(receipt_path, {**result, "status": "awaiting_camera"})
+                tracker.stage("camera_draining")
+                result["camera_receipt"] = capture.finish()
         except BaseException as error:
             reason = str(error)
+            capture_failure = {"status": "unknown", "run_id": export.name}
+
+            def stop_capture():
+                nonlocal capture_failure
+                capture_failure = capture.abort(reason)
 
             def record_failure():
                 confirmed = tracker.confirmed_shots()
@@ -261,16 +303,37 @@ class HardwareSession:
                 )
                 if receipt["execution_mode"] != "hardware":
                     receipt["hardware_executed"] = False
+                if capture is not None:
+                    if hardware_complete:
+                        hardware = "completed"
+                    elif not submitted:
+                        hardware = "not_started"
+                        receipt["execution_state"] = "not_started"
+                        receipt["hardware_executed"] = False
+                    elif receipt.get("execution_state") == "unknown":
+                        hardware = "unknown"
+                    else:
+                        hardware = "failed"
+                    receipt.update(
+                        run_id=export.name,
+                        status="failed",
+                        error=reason,
+                        hardware_status=hardware,
+                        camera_receipt=capture_failure,
+                    )
+                    receipt.setdefault("last_submitted_shot", tracker.last_submitted)
                 receipt["timing"] = tracker.timing()
                 atomic_json(receipt_path, receipt)
 
-            run_cleanup(
-                [
-                    ("failed hardware session", lambda: self.close(force=True)),
-                    ("partial execution receipt", record_failure),
-                ],
-                primary_error=error,
-            )
+            cleanup = []
+            if submitted and not hardware_complete:
+                cleanup.append(
+                    ("failed hardware session", lambda: self.close(force=True))
+                )
+            if capture is not None:
+                cleanup.append(("abort and drain camera", stop_capture))
+            cleanup.append(("partial execution receipt", record_failure))
+            run_cleanup(cleanup, primary_error=error)
             raise
         result["timing"] = tracker.timing()
         atomic_json(receipt_path, result)

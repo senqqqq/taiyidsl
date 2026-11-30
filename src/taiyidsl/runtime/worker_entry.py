@@ -5,10 +5,11 @@ import json
 import os
 import sys
 import traceback
+from functools import partial
 from pathlib import Path
 
 from ._cleanup import run_cleanup
-from .host_call_protocol import remote_calls, send_message
+from .host_call_protocol import remote_calls, remote_camera_arm, send_message
 from .worker import Worker
 from .worker_env import inspect_worker
 
@@ -60,7 +61,15 @@ def serve(mode, spectrum, incoming, protocol):
                         },
                     )
 
-                reply(worker.run(command["directory"], callback, report))
+                options = {}
+                if command.get("camera") is not None:
+                    if Path(command["directory"]).name != run_id:
+                        raise ValueError("Camera run identity differs from export")
+                    options = {
+                        "camera": command["camera"],
+                        "arm": partial(remote_camera_arm, run_id, incoming, protocol),
+                    }
+                reply(worker.run(command["directory"], callback, report, **options))
             else:
                 raise ValueError("Invalid hardware worker command or session state")
     except BaseException as error:

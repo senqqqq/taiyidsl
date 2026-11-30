@@ -53,8 +53,8 @@ def main():
                 "execution_mode": "demo",
             }
 
-        def run(self, directory, callback=None, progress=None):
-            receipt = super().run(directory, callback, progress)
+        def run(self, directory, callback=None, progress=None, **options):
+            receipt = super().run(directory, callback, progress, **options)
             return {**receipt, "hardware_executed": False, "execution_mode": "demo"}
 
     with _fake_artiq(clock, devices):

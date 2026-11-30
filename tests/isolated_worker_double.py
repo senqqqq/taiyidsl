@@ -32,9 +32,9 @@ def main():
         def connect(self):
             return {**super().connect(), "execution_mode": "injected_sdk"}
 
-        def run(self, directory, callback=None, progress=None):
+        def run(self, directory, callback=None, progress=None, **options):
             return {
-                **super().run(directory, callback, progress),
+                **super().run(directory, callback, progress, **options),
                 "execution_mode": "injected_sdk",
                 "hardware_executed": False,
             }

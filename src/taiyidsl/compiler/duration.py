@@ -15,25 +15,26 @@ from .timebase import native_factor
 SUPPORTED_BACKENDS = {"artiq", "artiq_spectrum", "spectrum"}
 
 
+def device_window_ticks(point, grid, declarations):
+    """Minimum physical shot span, including padding, card tails and timed suffixes."""
+    end = (_point_end(point) + grid - 1) // grid * grid
+    if declarations:
+        suffix = declarations[point.index].get("suffix", ())
+        suffix_ticks = sum(call["duration_mu"] for call in suffix) * grid
+        end = max(end, point.origin_mu + point.duration_mu + suffix_ticks)
+    return end
+
+
 def _device_windows(compiled):
     tick = compiled.setup.tick_seconds
     hybrid = compiled._backend.name == "artiq_spectrum"
     grid = native_factor(compiled.setup) if hybrid else 1
     native = compiled.metadata.get("native_artiq", {})
     declarations = native.get("points", [])
-    windows = []
-    for point in compiled.points:
-        # The physical plan already includes pre-roll and the longest card tail.
-        # Hybrid control drains at the next integral native ARTIQ machine unit.
-        end = (_point_end(point) + grid - 1) // grid * grid
-        if declarations:
-            # Fixed suffixes begin at the logical end and can overlap a DAC tail.
-            # Timed native stages already run inside the control window.
-            suffix = declarations[point.index].get("suffix", ())
-            suffix_ticks = sum(call["duration_mu"] for call in suffix) * grid
-            end = max(end, point.origin_mu + point.duration_mu + suffix_ticks)
-        windows.append(end * tick)
-    return windows
+    return [
+        device_window_ticks(point, grid, declarations) * tick
+        for point in compiled.points
+    ]
 
 
 def _call_counts(compiled):
@@ -250,6 +251,11 @@ def compilation_summary(compiled):
         f"已知硬件时序合计  {format_duration(estimate['known_hardware_s'])}",
         f"预计运行总耗时    {wall_label}",
     ]
+    for name, camera in compiled.metadata.get("camera_plans", {}).items():
+        lines.append(
+            f"相机 {name}：{camera['total_frames']} 次触发，"
+            f"{camera['total_images']} 张图像，{camera['total_clear']} 次 Clear"
+        )
     for call in estimate["calls"]:
         cost = call["seconds_per_call"]
         label = (

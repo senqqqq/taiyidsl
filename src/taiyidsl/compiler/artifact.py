@@ -122,6 +122,11 @@ class CompiledExperiment:
                 "kwargs": kwargs,
             }
 
+    def camera_plan(self, name):
+        """Return a snapshot of camera frame slots and physical trigger timing."""
+        self.assert_integrity()
+        return copy.deepcopy(self.metadata.get("camera_plans", {})[name])
+
     def acquisition_plan(self, point=0):
         """Describe expected detector observations, without accessing a detector.
 
@@ -265,6 +270,10 @@ def assemble_artifact(
         ir["host_calls"] = copy.deepcopy(host_execution_plan["calls"])
     snapshots = {k: q.snapshot() for k, q in experiment.qubits.items()}
     metadata = copy.deepcopy(experiment.metadata)
+    if "camera_plans" in metadata:
+        raise CompileError(
+            "camera_plans metadata is reserved for compiled camera declarations"
+        )
     if getattr(setup, "_transport", None) is not None:
         metadata["transport"] = setup._transport.to_dict()
     if native_contract is not None:
@@ -279,6 +288,21 @@ def assemble_artifact(
             "runtime_prefix_plus_control_and_suffix"
         )
     parameters = json_value(experiment.parameters.to_dict())
+    if experiment._cameras:
+        from .camera import compile_camera_plans
+
+        metadata["camera_plans"] = compile_camera_plans(
+            experiment._cameras,
+            target.name,
+            setup,
+            mapping,
+            points,
+            metadata.get("native_artiq", {}),
+            axes,
+            host_execution_plan,
+            experiment.name,
+            parameters,
+        )
     identity = {
         "ir": ir,
         "qubits": {k: q.to_dict() for k, q in snapshots.items()},

@@ -60,6 +60,17 @@ class Experiment:
         self._stack = [self.root]
         self._average_defined = False
         self._call_bindings = []
+        self._cameras = {}
+
+    def camera(self, name, *, profile, signal=None, width=None):
+        """Declare one named camera. The DSL acquires no device during compilation."""
+        from .camera import ExperimentCamera
+
+        if self._cameras:
+            raise ValueError("One camera per experiment is supported")
+        camera = ExperimentCamera(self, name, profile, signal, width)
+        self._cameras[name] = camera
+        return camera
 
     @property
     def parameters(self):

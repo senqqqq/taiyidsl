@@ -353,9 +353,31 @@ def compose_native_source(compiled, native, source, epochs):
         )
     if initialize_method is not None:
         initializer = methods["initialize_devices"]
-        initializer.body.extend(
-            [_call(initialize_method), _statement("self.core.wait_until_mu(now_mu())")]
-        )
+        initializer.body.append(_call(initialize_method))
+        # Native components own these TTLs, so the generated control-device
+        # initializer does not see them. Establish idle before the host arms.
+        for plan in compiled.metadata.get("camera_plans", {}).values():
+            devices = {
+                frame["device"]
+                for point in plan["points"]
+                for frame in point["frames"]
+                if frame["stage"] != "control"
+            }
+            for index, device in enumerate(sorted(devices)):
+                attribute = f"_taiyi_camera_idle_{index}"
+                build.body.append(
+                    _statement(f"self.{attribute} = self.get_device({device!r})")
+                )
+                idle = (
+                    "on" if plan["profile"]["trigger_polarity"] == "negative" else "off"
+                )
+                initializer.body.extend(
+                    [
+                        _statement("self.core.break_realtime()"),
+                        _statement(f"self.{attribute}.{idle}()"),
+                    ]
+                )
+        initializer.body.append(_statement("self.core.wait_until_mu(now_mu())"))
     report_points = []
     for point in native.points:
         method = methods.get(f"point_{point.index}")

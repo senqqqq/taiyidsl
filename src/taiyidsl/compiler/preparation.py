@@ -127,6 +127,25 @@ def prepare_compilation(
     if "native_artiq" in experiment.metadata:
         raise CompileError("native_artiq metadata is reserved for native declarations")
     body, native_contract = split_native_body(body)
+    if not experiment._cameras:
+        native = native_contract["package"] if native_contract else {}
+        annotated = any(node.params.get("camera_frame") for node in _walk(body))
+        if native.get("kind") == "native_program":
+            annotated |= any(
+                native["stages"][
+                    node.params["method"].removeprefix("_taiyi_stage_")
+                ].get("camera_frames")
+                for phase in ("prefix", "timed", "suffix")
+                for node in native_contract[phase]
+            )
+            annotated |= any(
+                native["components"][name].get("after_shot_frames")
+                for name in native["lifecycle"]["after_shot"]
+            )
+        if annotated:
+            raise CompileError(
+                "Annotated camera pulses require exp.camera in this experiment"
+            )
     axis_parameters = [group[0] for group in groups]
     count = math.prod(len(parameter.values) for parameter in axis_parameters)
     if count > max_points:

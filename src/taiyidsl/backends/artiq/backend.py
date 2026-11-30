@@ -785,7 +785,11 @@ def _lower(logical, setup, mapping, diagnostics):
                     0,
                     {
                         key: pulse.params[key]
-                        for key in ("digital_idle_level", "digital_active_level")
+                        for key in (
+                            "digital_idle_level",
+                            "digital_active_level",
+                            "camera_frame",
+                        )
                         if key in pulse.params
                     },
                     pulse.source,

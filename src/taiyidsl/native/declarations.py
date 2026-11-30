@@ -127,6 +127,12 @@ class NativeKernelPackage:
                     "sha256": hashlib.sha256(path.read_bytes()).hexdigest(),
                 }
             )
+        if resources is None:
+            from .direct import infer_resources
+
+            resources = infer_resources(
+                {"module": module, "class_name": class_name, "sources": pins}
+            )
         resources = tuple(resources)
         if not resources or len(set(resources)) != len(resources):
             raise ValueError("Native resources must be nonempty and unique")
@@ -226,6 +232,10 @@ def split_native_body(body):
             "Native calls must be direct realtime children, outside "
             "parallel/repeat/case/serial and triggered_sequence"
         )
+    if any(call.params["package"].get("kind") == "direct_native" for call in calls):
+        from .direct import compose_direct_calls
+
+        compose_direct_calls(calls)
     package = calls[0].params["package"]
     if any(node.params["package"] != package for node in calls):
         raise CompileError("One native package per shot is supported")

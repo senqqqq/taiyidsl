@@ -7,12 +7,14 @@ Import the experiment-authoring API from `taiyidsl`. Importing the library works
 | Define an experiment | `Experiment`, `Square`, `FlatTopGaussian`, units, `play`, `delay`, `trig`, `acquire` | [Authoring](experiment_authoring.md) |
 | Set an external instrument during a scan | `exp.call(fn, *args, **kwargs)`, `compiled.preview_host_calls()` | [Host calls](experiment_authoring.md#run-python-at-a-host-loop-boundary) · [中文 notebook](tutorials/exp_call_zh.ipynb) |
 | Estimate run time and see progress in a notebook | `lab.compile(exp, timing=...)`, `compiled.estimate_duration()`, `session.run(compiled, progress="auto")` | [Timing estimates and progress](experiment_authoring.md#estimate-duration-and-follow-a-run) |
+| Trigger an external camera and archive images asynchronously | `exp.camera()`, `compiled.camera_plan()`, `session.run(compiled, cameras=...)` | [原生成像、相机服务与执行回执](camera_acquisition_zh.md) |
 | Define or register a pulse, import CSV or NumPy samples | `Pulse`, `Square`, `Gaussian`, `GaussianSquare`, `SampledPulse`, `load_waveform_csv()`, `load_iq_csv()`, `Pulse.from_array()`, `PulseLibrary` | [Pulse shapes and sample grids](pulse_library.md) |
 | Use function-style scopes | `experiment`, `average`, `sweep`, `realtime`, `triggered_sequence` | [Authoring and triggers](authoring_and_triggers.md) |
 | Set physical parameters and wiring | `Qubit`, `Position`, `DeviceSetup`, `LabConfig`, `OpticsConfig` | [Descriptors](device_setup_descriptor.md) |
 | Reuse a sequence | `Section`, `section`, `add`, `layer`, `barrier`, `qubit_operation`, `QubitOperations`, `PairCalibration` | [Sections and operations](sections_and_operations.md) |
 | Reuse an experiment or RB sequence | `rabi`, `ramsey`, `randomized_benchmarking`, `ramsey_experiment`, `generate_rb_sequences`, `rb_sequence_section` | [Randomized benchmarking](randomized_benchmarking.md) |
-| Incorporate an existing ARTIQ kernel | `NativeModule`, `NativeStage`, `NativeProgram`, `NativeKernelPackage` | [Native components](native_components.md) |
+| Call a laboratory ARTIQ method in `realtime()` | Methods exposed by `NativeModule.from_package`, e.g. `mot.prepare_MOT()` | [Runnable camera scan](../examples/artiq_spectrum/native_camera_scan_simple.py) · [Declarations and maintenance](camera_acquisition_zh.md) |
+| Set explicit native stage names, lifecycle order and timing | `NativeModule`, `NativeStage`, `NativeProgram`, `NativeKernelPackage` | [Native components](native_components.md) |
 | Read observations | `ResultSet`, `ImageResults` and the protocols in `taiyidsl.runtime.readout` | [Results](results_and_imaging.md) and [adapters](readout_adapters.md) |
 | Compile or run a large scan | `compile_stream`, `CompilationStore`, `StreamingRunner`, `RunStore`, `ShotContext`, `ObservationCommit` | [Storage and recovery](streamed_execution.md) |
 | Move atoms | `IZ`, `SiteRef`, `MoveProfile`, `TransportConfig`, `move` | [DDS transport](transport_dds.md) |

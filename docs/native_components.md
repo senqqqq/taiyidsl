@@ -1,5 +1,9 @@
 # Compose native ARTIQ components
 
+For a scan that calls laboratory methods by their original names, see the [direct-call tutorial](../examples/artiq_spectrum/native_camera_scan_simple.py). The laboratory's [host declarations](../examples/artiq_spectrum/native_stages/declarations.py) identify callable methods, lifecycle hooks and camera pulses. Experiment authors import those objects and call them inside `realtime()`. The [maintenance guide](camera_acquisition_zh.md) explains when a change to native source requires a change to its declaration.
+
+Use `methods=["prepare_MOT"]` to expose a method. The component name defaults to its source module's last path segment. Set `name` to select a different instance name, including when two components come from the same source module. Direct calls collect the components in order of first use for lifecycle hooks. Declare a `duration` for a method used after the control body. An explicit `timing="timed"` selects the exact-duration prelude before control. For custom hook ordering or a stage that emits several labelled frames, use the explicit composition API below.
+
 A `NativeModule` declares an existing ARTIQ class. A `NativeStage` names a callable method and its timing boundary. A `NativeProgram` composes independent MOT, cooling, state-preparation and readout objects. Each component has its own `HasEnvironment` instance. The four fixture classes in the example demonstrate TTL timing. Real preparation and detector implementations live in the laboratory's package.
 
 ```powershell

@@ -51,7 +51,7 @@ Use active sweep parameters and literal arguments. Scan values are passed in bas
 
 The first release supports host prefixes on ordinary ARTIQ, mixed ARTIQ/Spectrum and standalone Spectrum sessions. It supports side effects such as setting a power supply or logging a point. A return value cannot parameterize a pulse. Streamed execution with recovery rejects these calls. A callback exception stops the run before the waiting shot. Prior completed shots appear in the partial receipt. The worker does not retry a callback if an acknowledgement is lost.
 
-The public ARTIQ session uses a receipt-only adapter and rejects experiments with `acquire`. Camera preparation, readout and observation storage use the [detector adapter interface](readout_adapters.md).
+Declare the camera with `exp.camera()` and bind its client in `session.run(..., cameras=...)`. The session arms once before the first shot, runs the planned triggers and collects the final archive receipt. An `acquire` associated with that camera uses `metadata={"camera": "science"}`. Other detector observations require an adapter on a supported runner. See [Camera acquisition](camera_acquisition_zh.md) and [detector adapters](readout_adapters.md).
 
 The [Chinese notebook](tutorials/exp_call_zh.ipynb) runs the complete public session against an offline worker.
 

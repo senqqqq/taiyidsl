@@ -8,7 +8,9 @@ Native or DSL code schedules a camera TTL. A host adapter arms the camera, retri
 | `StreamingRunner`, `PersistentResultAdapter` | `after_shot(point, shot, *, context, run_store)` | Point and shot refer to the complete store. Return a JSON-serializable dict or an `ObservationCommit`. |
 | Recovery, `RecoverableResultAdapter` | `recover_shot(point, shot, *, context, run_store)` | Return data or a receipt for the original attempt, or `None` if it cannot be found. |
 
-Import these protocols from `taiyidsl.runtime.readout`. Implement the methods directly. The persistent runner's before-shot and finish hooks are optional. It supplies `context` and `run_store` when the callback explicitly names them. Existing two-argument callbacks remain valid. Use an outer context manager or `try/finally` to own camera resources; `finish()` runs after a normally completed loop. `HardwareSession.run()` currently has no detector adapter injection and rejects acquisitions.
+Import these protocols from `taiyidsl.runtime.readout`. Implement the methods directly. The persistent runner's before-shot and finish hooks are optional. It supplies `context` and `run_store` when the callback explicitly names them. Existing two-argument callbacks remain valid. Use an outer context manager or `try/finally` to own detector resources because `finish()` runs after a normally completed loop.
+
+Ordinary `HardwareSession.run(compiled, cameras=...)` can execute a declared image_cap camera plan. Its one-time ready handshake and asynchronous capture lifecycle keep image storage on the camera host. Each general `measure` or unbound `acquire` still requires the relevant detector adapter. See [Camera acquisition](camera_acquisition_zh.md).
 
 ## Frame and commit sequence
 

@@ -7,7 +7,7 @@ Import the experiment-authoring API from `taiyidsl`. Importing the library works
 | Define an experiment | `Experiment`, `Square`, `FlatTopGaussian`, units, `play`, `delay`, `trig`, `acquire` | [Authoring](experiment_authoring.md) |
 | Set an external instrument during a scan | `exp.call(fn, *args, **kwargs)`, `compiled.preview_host_calls()` | [Host calls](experiment_authoring.md#run-python-at-a-host-loop-boundary) · [中文 notebook](tutorials/exp_call_zh.ipynb) |
 | Estimate run time and see progress in a notebook | `lab.compile(exp, timing=...)`, `compiled.estimate_duration()`, `session.run(compiled, progress="auto")` | [Timing estimates and progress](experiment_authoring.md#estimate-duration-and-follow-a-run) |
-| Trigger an external camera and archive images asynchronously | `exp.camera()`, `compiled.camera_plan()`, `session.run(compiled, cameras=...)` | [原生成像、相机服务与执行回执](camera_acquisition_zh.md) |
+| Trigger an external camera and archive images asynchronously | `exp.camera()`, `compiled.camera_plan()`, `session.connect_camera()`, `session.run(compiled, cameras=...)` | [原生成像、相机服务与执行回执](camera_acquisition_zh.md) |
 | Define or register a pulse, import CSV or NumPy samples | `Pulse`, `Square`, `Gaussian`, `GaussianSquare`, `SampledPulse`, `load_waveform_csv()`, `load_iq_csv()`, `Pulse.from_array()`, `PulseLibrary` | [Pulse shapes and sample grids](pulse_library.md) |
 | Use function-style scopes | `experiment`, `average`, `sweep`, `realtime`, `triggered_sequence` | [Authoring and triggers](authoring_and_triggers.md) |
 | Set physical parameters and wiring | `Qubit`, `Position`, `DeviceSetup`, `LabConfig`, `OpticsConfig` | [Descriptors](device_setup_descriptor.md) |

@@ -3,6 +3,7 @@
 import json
 import math
 import os
+import secrets
 import threading
 import time
 from collections.abc import Mapping
@@ -17,6 +18,8 @@ from .camera_binding import CAMERA_FAULT, CAMERA_PERMIT
 class ImageCapClient:
     """HTTP client for one image_cap service. Durations are in seconds."""
 
+    _key = None
+
     def __init__(self, url, *, token=None, timeout=5.0, finish_timeout=300.0):
         base = urlsplit(url)
         if base.scheme not in ("http", "https") or not base.hostname:
@@ -30,9 +33,26 @@ class ImageCapClient:
         self.timeout = timeout
         self.finish_timeout = finish_timeout
 
+    @classmethod
+    def local_service(cls):
+        """Use the same endpoint/token as the local QuestMOT follow GUI."""
+        return cls(
+            os.getenv("QUEST_DSL_URL", "http://127.0.0.1:8765"),
+            token=os.getenv("IMAGE_CAP_TOKEN"),
+            timeout=30.0,
+        )
+
     def _request(self, run_id, action, payload=None):
         route = f"{self.url}/v1/runs/{quote(run_id, safe='')}/{action}"
+        result = self._exchange(route, action, payload)
+        if result.get("run_id") != run_id:
+            raise RuntimeError(f"image_cap {action} returned a different run identity")
+        return result
+
+    def _exchange(self, route, action, payload):
         headers = {"Accept": "application/json"}
+        if self._key is not None:
+            headers["X-QuestMOT-Session"] = self._key
         if self.token:
             headers["Authorization"] = "Bearer " + self.token
         data = None
@@ -51,8 +71,8 @@ class ImageCapClient:
             ) from error
         except (URLError, OSError, ValueError) as error:
             raise RuntimeError(f"image_cap {action}: {error}") from error
-        if not isinstance(result, dict) or result.get("run_id") != run_id:
-            raise RuntimeError(f"image_cap {action} returned a different run identity")
+        if not isinstance(result, dict):
+            raise RuntimeError(f"image_cap {action} returned no object")
         return result
 
     def prepare(self, run_id, plan):
@@ -73,6 +93,79 @@ class ImageCapClient:
 
     def abort(self, run_id, reason):
         return self._request(run_id, "abort", {"reason": str(reason)})
+
+
+class ConnectedCamera(ImageCapClient):
+    """A session-owned binding. Holding it keeps the device open, not armed."""
+
+    def __init__(self, owner, name, client):
+        super().__init__(
+            client.url,
+            token=client.token,
+            timeout=client.timeout,
+            finish_timeout=client.finish_timeout,
+        )
+        self.name, self._owner = name, owner
+        self._key = secrets.token_hex(32)
+        self._stop = threading.Event()
+        self._thread = None
+        self._fault = None
+        self.readback = None
+
+    def _command(self, action, payload, expected):
+        reply = self._exchange(f"{self.url}/v1/camera/{action}", action, payload)
+        if reply.get("status") != expected:
+            raise RuntimeError(f"Camera {action} did not confirm {expected}")
+        return reply
+
+    def _open(self, profile):
+        reply = self._command(
+            "connect", {"camera": self.name, "profile": profile}, "connected"
+        )
+        self.readback = reply.get("readback")
+        interval = reply.get("heartbeat_s")
+        if (
+            reply.get("camera") != self.name
+            or not isinstance(self.readback, dict)
+            or not self.readback
+            or type(interval) not in (float, int)
+            or not math.isfinite(interval)
+            or interval <= 0
+        ):
+            raise RuntimeError("Invalid camera session connection readback")
+
+        def renew():
+            while not self._stop.wait(interval):
+                try:
+                    self._command("heartbeat", {}, "connected")
+                except Exception as error:
+                    self._fault = str(error)
+                    return
+
+        self._thread = threading.Thread(
+            target=renew, name="QuestMOT session", daemon=True
+        )
+        self._thread.start()
+
+    def prepare(self, run_id, plan):
+        if self._stop.is_set() or self._fault:
+            raise RuntimeError(
+                f"Camera session is no longer usable: {self._fault or 'closed'}"
+            )
+        reply = super().prepare(run_id, plan)
+        if reply.get("status") == "prepared":
+            self.readback = reply["readback"]
+        return reply
+
+    def disconnect(self):
+        """Release only this session's camera, without closing the ARTIQ worker."""
+        self._owner._disconnect_camera(self)
+
+    def _close(self):
+        self._stop.set()
+        if self._thread is not None:
+            self._thread.join()
+        self._command("disconnect", {}, "disconnected")
 
 
 class CameraRun:

@@ -108,6 +108,20 @@ with lab.connect() as session:
 print(receipt["hardware_status"], receipt["camera_receipt"]["manifest"])
 ```
 
+### 多场独立实验：一个 session 只打开一次相机
+
+ARTIQ 或 ARTIQ/Spectrum 的硬件 session 可选用 QuestMOT 的持久连接。`lab.connect()` 本身不会占相机；`connect_camera()` 成功返回时已独占打开并核对采集配置，但尚未布防。默认地址是 `http://127.0.0.1:8765`，也可用环境变量 `QUEST_DSL_URL` 指定，认证令牌取自 `IMAGE_CAP_TOKEN`。不必显式创建 HTTP client；如需自定义超时或目标，可传 `client=ImageCapClient(...)`。编译和定义实验始终不连设备。
+
+```python
+with lab.connect() as session:
+    camera = session.connect_camera("science", profile=cam_profile)
+    rabi_receipt = session.run(rabi_compiled)
+    ramsey_receipt = session.run(ramsey_compiled)
+    echo_receipt = session.run(echo_compiled, cameras={"science": camera})  # 等价的显式绑定
+```
+
+Notebook 可把 `session = lab.connect()`、`session.run(...)`、`session.close()` 分格执行。只想交还相机则用 `camera.disconnect()`，不要在仍运行时断开。每场仍独立准备归档、确认布防、核对全部帧并停止采集；配置相同复用上次硬件回读，改变硬件设置时重新配置。帧间隔按**本场计划**重新校验，不复用上一场的时序许可。每场有自己的 `run_id`、TIFF 和回执，`camera_receipt["readback"]["configuration_source"]` 可区分 `session_reused` 和 `session_configured`。运行间以后台心跳保持连接；内核丢失后服务超时释放。采集故障不会静默沿用之前的设备状态，恢复时先关闭旧绑定再重新连接。旧式直接把 `ImageCapClient` 传给未绑定相机的 `session.run` 仍按场打开、关闭设备。
+
 服务先接收整场计划并配置相机。配置成功后，实验控制端每秒续约一次，设备初始化期间也会续约。worker 建立触发线的空闲电平并收到相机 arm 确认后，才提交首个 shot。随后收帧、写盘和预览并行，下一 shot 可以在上一 shot 的图像抵达主机前提交。界面顶部分别显示硬件 shot、收到帧、已写图和 Clear 数，图像下方显示该图自己的坐标、固定实验参数、标签与帧号。反复扫描到相同参数值时，以 run、point、shot、attempt 和帧槽位判定记录身份。
 
 最后一个 shot 完成后，session 等待在途帧和原图归档，返回相机服务主机上的清单路径。相机故障时 worker 在下一可控的提交边界停止；已经提交的 shot 可收尾。主机硬件结果、最后提交的 shot 和采集结果分别写入 `execution_receipt.json`。连接中断时可用 `client.status(run_id)` 查询已有归档。普通 TTL 没有 shot ID，按顺序与总数对账不能排除一枚漏触发恰被杂散边沿替代。收到无法定位的缺帧或额外帧时，归档保留原始候选像素并标记归属不确定。

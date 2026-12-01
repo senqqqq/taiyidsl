@@ -306,3 +306,90 @@ def test_missing_ttl_after_completed_kernel(camera_service, case_root, monkeypat
     assert capture["status"] == "failed" and capture["uncertain_from"] == 1
     assert capture["received_frames"] == capture["saved_images"] == 0
     assert Path(capture["manifest"]).is_file()
+
+
+@pytest.mark.parametrize("camera_service", ["dcam"], indirect=True, ids=["warm-camera"])
+def test_independent_runs_share_camera_session(camera_service, case_root, monkeypatch):
+    """Real loopback HTTP, fake TTL submissions and simulated pixels only."""
+    monkeypatch.chdir(case_root)
+    lab = demo_lab()
+    profile = dict(
+        exposure_control="fixed",
+        exposure_s=0.0001,
+        trigger_polarity="positive",
+        roi=[0, 0, 32, 32],
+        binning=4,
+        readout_speed=2,
+    )
+    client = ImageCapClient(camera_service)
+
+    def current():
+        with urlopen(camera_service + "/v1/current", timeout=2) as stream:
+            return json.load(stream)
+
+    monkeypatch.setenv("QUEST_DSL_URL", camera_service)
+    manifests = set()
+    with demo_session(lab) as session, ThreadPoolExecutor(1) as pool:
+        cam = session.connect_camera("science", profile=profile)
+        assert current()["camera_session"]["status"] == "idle"
+        assert current()["run_id"] is None
+        with pytest.raises(RuntimeError, match="Disconnect"):
+            session.connect_camera("science", client=client, profile=profile)
+        previous = None
+        for i, name in enumerate(("Rabi", "Ramsey", "Echo")):
+            q = Qubit("q0")
+            exp = Experiment(name, [q])
+            p = dict(profile, binning=2 if i == 2 else 4)
+            camera = exp.camera("science", signal=q.readout, width=2 * us, profile=p)
+            with exp.average(1), exp.realtime():
+                camera.imagetrig(name)
+            compiled = lab.compile(exp)
+            log = session.directory / "worker.log"
+
+            def feed_after_submission(n, old):
+                deadline = time.monotonic() + 8
+                while time.monotonic() < deadline:
+                    rid = current()["run_id"]
+                    if (
+                        rid
+                        and old != rid
+                        and sum(
+                            row.startswith("kernel_")
+                            for row in log.read_text().splitlines()
+                        )
+                        >= n
+                    ):
+                        cam._request(rid, "simulate", {"count": 1})
+                        return
+                    time.sleep(0.01)
+                raise AssertionError("No corresponding fake kernel submission")
+
+            wire = pool.submit(feed_after_submission, i + 1, previous)
+            receipt = session.run(
+                compiled, cameras={"science": cam} if i == 1 else None, progress=False
+            )
+            wire.result()
+            archive = receipt["camera_receipt"]
+            assert receipt["hardware_executed"] is False
+            assert archive["experiment"] == name and archive["saved_images"] == 1
+            assert archive["readback"]["configuration_source"] == (
+                "session_configured" if i == 2 else "session_reused"
+            )
+            assert (
+                archive["camera_lifecycle"] == "session"
+                and archive["readback"]["simulated"]
+            )
+            manifests.add(archive["manifest"])
+            row = json.loads(Path(archive["frame_index"]).read_text())
+            assert (row["sequence"], row["planned"]["label"]) == (1, name)
+            previous = receipt["run_id"]
+            assert current()["camera_session"]["status"] == "idle"
+        with demo_session(lab) as other, pytest.raises(ValueError, match="not bound"):
+            other.run(compiled, cameras={"science": cam}, progress=False)
+        cam.disconnect()
+        cam.disconnect()  # Idempotent; a stale handle must not reopen a device.
+        assert current()["camera_session"] is None
+        with pytest.raises(ValueError, match="not bound"):
+            session.run(compiled, cameras={"science": cam}, progress=False)
+        session.connect_camera("science", client=client, profile=profile)
+    assert current()["camera_session"] is None and len(manifests) == 3

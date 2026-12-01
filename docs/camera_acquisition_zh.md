@@ -2,37 +2,48 @@
 
 一场实验使用一台滨松 ORCA-Quest 2 或 MindVision。ARTIQ 发 TTL，image_cap 在相机电脑上收图和保存原始数据。使用 `lab.compile(exp)` 生成整场计划，再在 `session.run()` 绑定服务。编译计划将不同扫描点的帧布局各存一份，平均轮次使用单独的重复计数。
 
+[双卡 + Quest 实机 Notebook](../examples/artiq_spectrum/dual_ttl_bench_zh.ipynb) 保留两个台架实验。默认仅编译；实机配置从本机 `local_config/dual_ttl_bench.json` 读取。「test cam」演示一次连接、多次独立运行和最终释放。
+
 ## 在 realtime 中调用已有的原生 ARTIQ 函数
 
-日常编写实验可从[简化工作流教程](../examples/artiq_spectrum/native_camera_scan_simple.py)开始。从项目根目录运行：
+[qCMOS 单脉冲示例](../examples/artiq_spectrum/native_camera_scan_simple.py)只让 ORCA 的触发线拉高 100 µs，再拉低。它不打开相机、不开成像光，不执行 Clear、MOT 或态制备。从项目根目录运行：
 
 ```shell
-python -m examples.artiq_spectrum.native_camera_scan_simple
+python -m examples.artiq_spectrum.native_camera_scan_simple         # 单个 shot、一次触发
+python -m examples.artiq_spectrum.native_camera_scan_simple --scan  # 每个 shot 在 RF 门前、门后各一次
 ```
 
-教程使用同一目录下的 `native_stages/`。其中 `mot.py`、`state_prep.py` 和 `imaging.py` 保存原生 ARTIQ 实现，[declarations.py](../examples/artiq_spectrum/native_stages/declarations.py) 是实验室维护的主机端 Python 文件，导出能在实验体里直接调用的 `mot`、`state` 和 `imaging`。导入声明时只在主机读取原生源码。写下 `mot.prepare_MOT()` 时，当前 `realtime()` 记录方法调用；运行时，ARTIQ 在扫描点的顶层 kernel 内执行原方法。成像调用的 `frame=` 属于本次拍摄，编译器把标签关联到本实验声明的相机。
+这两条命令均只编译和导出，不会发出 TTL。默认示例没有 RF 门，`end_of_shot` 是不产生输出的 DSL 屏障。可选扫描保留六个参数点、两轮平均，共 24 个预期图像帧；`lab_simulated.json` 中的门配置仅供离线演示。门长不是相机恢复时间；上机连拍前应核实实际 ROI 和曝光模式下的最短间隔。
 
-| 改动 | 需要维护的内容 |
-| --- | --- |
-| 调整扫描点、轮数、拍照位置或帧标签 | 编辑实验脚本，重新构建和编译实验。 |
-| 修改 MOT 内部步骤，接口、资源和时序约定仍然满足 | 编辑 `mot.py`。重新加载声明、构建并编译。Notebook 中若保留了 `from … import mot` 得到的旧对象，重启内核重新运行相关 cell 即可取得新源码快照。 |
-| 在 `build()` 直接绑定设备 | 简单的字面量设备名可从源码收集。遇到动态名字或无法静态确认的绑定，显式填写 `resources`。多个组件共用同一设备时，在实验室声明中确认共享和初始化归属。示例的 `native_prepare` 是离线设备表里的测试 TTL 20。 |
-| 更名、添加要对 DSL 开放的方法，或更换每个 shot 的清理方法 | 更新声明中的方法名或 `after_shot`。实验体中无需再次安排清理调用。 |
-| 改变定时阶段时长、允许的放置位置，或改变相机线、脉宽、极性、触发个数 | 同步更新相应的方法声明并复验。原生段的总时长和其中一个 TTL 的有效宽度可能不同。 |
+[原生实现](../examples/artiq_spectrum/native/imaging.py)的 `take_image()` 只有 `on()`、`delay()`、`off()`。设备名 `ttl_Orca_Cam` 由各台架的 ARTIQ 设备表解析；请独立核对实际通道，不要用编译夹具推断接线。主机声明中的 `PULSE_WIDTH` 同时传给内核、阶段时长和相机帧计划。100 µs 是 TTL 高电平宽度，不是实测曝光时间。
 
-同一 `imaging.take_image()` 在门前可以作为前置调用，门后作为具有精确时长约定的后置调用。实验体表明位置，实验室声明提供实现能满足的时序条件。带 `break_realtime()` 的可变时长 MOT 准备函数应放在严格控制窗口之前。严格对齐控制起点的 `timed` 阶段需要显式表达。
+Notebook 从项目根目录导入主机声明即可，不要把原生 `Imaging` 类导入 DSL 环境，也不需要在 cell 中定义 `__file__`：
+
+```python
+from examples.artiq_spectrum.native_camera_scan_simple import (
+    build_trigger_test,
+    imaging,
+)
+
+compiled = lab.compile(build_trigger_test())  # lab 是已构建的混合 LabConfig，不连接设备
+print(compiled.camera_plan("science")["points"][0]["frames"])
+```
+
+在自己的 `realtime()` 里直接写 `imaging.take_image()`；`imaging.take_image(frame="before_gate")` 则给同一个脉冲加标签，不再发一次 TTL。改动内核后，重新加载主机声明并重新构建、编译实验（Notebook 可重启内核）。若将现场设备表裁剪后交给 worker，应在构建 `DeviceSetup` 前保留 `ttl_Orca_Cam` 及其别名目标，或在此键下提供已解析的 `TTLOut` 记录；只有 `core` 和 AWG 触发线的设备表不足以运行拍摄。用于编译的[离线相机设备片段](../examples/artiq_spectrum/native/device_db_offline.json)不应替代现场设备表。
 
 ### 查看显式组合写法
+
+下面是另一份使用 `native_stages/` 合成设备的四帧教程；它的成像光、MOT 和 Clear 不是上面 qCMOS 模块的一部分。
 
 `exp.camera()` 是定义实验的 Python 接口，返回这台逻辑相机的声明对象。真正开成像光、发触发和关光的是实验室的 `@kernel` 方法。对已有原生方法，给它声明会产生的帧，然后在 `realtime()` 中调用对应的阶段。下面是[可运行示例](../examples/artiq_spectrum/native_camera_scan.py)里的实验体。
 
 ```python
 with exp.average(2), exp.sweep(bias), exp.sweep(width), exp.realtime():
-    native.before_mot()             # 调用 clear kernel，真实发一个 TTL
+    native.before_mot()  # 调用 clear kernel，真实发一个 TTL
     native.prepare_mot()
-    native.before_stateprep()       # 调用 take_image kernel
+    native.before_stateprep()  # 调用 take_image kernel
     native.state_prep(50 * ms)
-    native.before_gate()            # 同一个 kernel，帧标签不同
+    native.before_gate()  # 同一个 kernel，帧标签不同
     with exp.triggered_sequence(group="qubit_awg"):
         play(q.rf, Square(width, amplitude=0.2, frequency=30_000))
     native.after_gate()
@@ -41,14 +52,22 @@ with exp.average(2), exp.sweep(bias), exp.sweep(width), exp.realtime():
 示例里的 `native.before_gate` 是以下声明注册到 `NativeProgram` 的阶段。`native_frame` 描述原生函数已经产生的边沿。相机不会因这条声明收到第二个触发。
 
 ```python
-camera = exp.camera("science", profile={
-    "exposure_control": "trigger_width", "trigger_polarity": "positive",
-})
+camera = exp.camera(
+    "science",
+    profile={
+        "exposure_control": "trigger_width",
+        "trigger_polarity": "positive",
+    },
+)
 before_gate = NativeStage(
-    "imaging", "take_image", timing="prefix",
-    camera_frames=(camera.native_frame(
-        "before_gate", device="native_camera", polarity="positive", width=10 * us
-    ),),
+    "imaging",
+    "take_image",
+    timing="prefix",
+    camera_frames=(
+        camera.native_frame(
+            "before_gate", device="native_camera", polarity="positive", width=10 * us
+        ),
+    ),
 )
 ```
 
@@ -69,9 +88,15 @@ from taiyidsl import Experiment, delay, ms, us
 
 exp = Experiment("one_image", [q])
 camera = exp.camera(
-    "science", signal=q.readout, width=8 * us,
-    profile={"exposure_control": "fixed", "trigger_polarity": "positive",
-             "exposure_s": 0.001, "min_trigger_interval_s": 0.050},
+    "science",
+    signal=q.readout,
+    width=8 * us,
+    profile={
+        "exposure_control": "fixed",
+        "trigger_polarity": "positive",
+        "exposure_s": 0.001,
+        "min_trigger_interval_s": 0.050,
+    },
 )
 with exp.average(2), exp.realtime():
     camera.imagetrig("atoms")
@@ -117,7 +142,9 @@ with lab.connect() as session:
     camera = session.connect_camera("science", profile=cam_profile)
     rabi_receipt = session.run(rabi_compiled)
     ramsey_receipt = session.run(ramsey_compiled)
-    echo_receipt = session.run(echo_compiled, cameras={"science": camera})  # 等价的显式绑定
+    echo_receipt = session.run(
+        echo_compiled, cameras={"science": camera}
+    )  # 等价的显式绑定
 ```
 
 Notebook 可把 `session = lab.connect()`、`session.run(...)`、`session.close()` 分格执行。只想交还相机则用 `camera.disconnect()`，不要在仍运行时断开。每场仍独立准备归档、确认布防、核对全部帧并停止采集；配置相同复用上次硬件回读，改变硬件设置时重新配置。帧间隔按**本场计划**重新校验，不复用上一场的时序许可。每场有自己的 `run_id`、TIFF 和回执，`camera_receipt["readback"]["configuration_source"]` 可区分 `session_reused` 和 `session_configured`。运行间以后台心跳保持连接；内核丢失后服务超时释放。采集故障不会静默沿用之前的设备状态，恢复时先关闭旧绑定再重新连接。旧式直接把 `ImageCapClient` 传给未绑定相机的 `session.run` 仍按场打开、关闭设备。

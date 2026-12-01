@@ -13,7 +13,7 @@ Import the experiment-authoring API from `taiyidsl`. Importing the library works
 | Set physical parameters and wiring | `Qubit`, `Position`, `DeviceSetup`, `LabConfig`, `OpticsConfig` | [Descriptors](device_setup_descriptor.md) |
 | Reuse a sequence | `Section`, `section`, `add`, `layer`, `barrier`, `qubit_operation`, `QubitOperations`, `PairCalibration` | [Sections and operations](sections_and_operations.md) |
 | Reuse an experiment or RB sequence | `rabi`, `ramsey`, `randomized_benchmarking`, `ramsey_experiment`, `generate_rb_sequences`, `rb_sequence_section` | [Randomized benchmarking](randomized_benchmarking.md) |
-| Call a laboratory ARTIQ method in `realtime()` | Methods exposed by `NativeModule.from_package`, e.g. `mot.prepare_MOT()` | [Runnable camera scan](../examples/artiq_spectrum/native_camera_scan_simple.py) · [Declarations and maintenance](camera_acquisition_zh.md) |
+| Call a laboratory ARTIQ method in `realtime()` | Methods exposed by `NativeModule.from_package`, e.g. `imaging.take_image()` | [Single qCMOS trigger and optional scan](../examples/artiq_spectrum/native_camera_scan_simple.py) · [Declarations and maintenance](camera_acquisition_zh.md) |
 | Set explicit native stage names, lifecycle order and timing | `NativeModule`, `NativeStage`, `NativeProgram`, `NativeKernelPackage` | [Native components](native_components.md) |
 | Read observations | `ResultSet`, `ImageResults` and the protocols in `taiyidsl.runtime.readout` | [Results](results_and_imaging.md) and [adapters](readout_adapters.md) |
 | Compile or run a large scan | `compile_stream`, `CompilationStore`, `StreamingRunner`, `RunStore`, `ShotContext`, `ObservationCommit` | [Storage and recovery](streamed_execution.md) |

@@ -5,6 +5,15 @@ New authors should start with [simple_ramsey.py](simple_ramsey.py) and the
 The notebook shows the complete editable descriptor and device databases inline;
 the Python example keeps those declarations in [ramsey_lab](ramsey_lab/).
 
+The hand-authored [dual-TTL + Quest bench notebook](dual_ttl_bench_zh.ipynb)
+is the source used on the bench, not a second generated copy. A fresh checkout
+uses [synthetic settings](dual_ttl_bench.example.json); Run All only compiles the
+two experiments and plots their programmed samples. For hardware, copy that JSON
+to `local_config/dual_ttl_bench.json` and fill in the trusted ARTIQ `device_db`
+path, two Spectrum addresses and serial numbers, worker and driver locations.
+The notebook keeps camera connection, a repeatable independent run, and release
+in separate opt-in cells. Do not commit the private JSON or execution outputs.
+
 ```powershell
 uv run --locked python -m examples.artiq_spectrum.simple_ramsey
 uv run --locked python -m examples.artiq_spectrum.clock_ramsey

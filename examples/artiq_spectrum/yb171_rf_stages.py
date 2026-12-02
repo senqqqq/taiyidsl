@@ -1,0 +1,60 @@
+"""One 171Yb MOT preparation and state-selective absorption readout per RF shot."""
+
+from artiq.experiment import delay, kernel, ms, us
+from atom_preparation import AtomPreparation
+
+
+class RFAtoms(AtomPreparation):
+    def build(
+        self,
+        compression_s,
+        gm_hz,
+        gm_offset_v,
+        pump_hz,
+        pump_db,
+        pump_offset_v,
+        blowaway_hz,
+        blowaway_db,
+        probe_hz,
+        probe_db,
+        tof_s,
+    ):
+        super().build(gm_offset_v, pump_offset_v, tof_s)
+        self.compression_s = compression_s
+        self.gm_hz = gm_hz
+        self.pump_hz = pump_hz
+        self.pump_db = pump_db
+        self.blowaway_hz = blowaway_hz
+        self.blowaway_db = blowaway_db
+        self.probe_hz = probe_hz
+        self.probe_db = probe_db
+
+    @kernel
+    def initialize_rf(self):
+        self.initialize_preparation()
+        self.ttl_MindVision_Cam.off()  # Positive trigger on the vertical camera line.
+        delay(10 * us)
+
+    @kernel
+    def prepare_atoms(self):
+        self.load_mot(self.compression_s)
+        self.gray_molasses(self.gm_hz)
+        self.optical_pump(self.pump_hz, self.pump_db)
+
+    @kernel
+    def read_and_reset(self):
+        # Selective removal at the pumping bias (Stateprepartion_Spectrum.py).
+        self.AOM_556_Probe.set(self.blowaway_hz, amplitude=1.0)
+        self.AOM_556_Probe.set_att(self.blowaway_db)
+        delay(10 * us)
+        self.AOM_556_Probe.sw.on()
+        delay(3 * ms)
+        self.AOM_556_Probe.sw.off()
+        delay(10 * us)
+
+        self.zotino0.set_dac([self.ComField_EW_for_556MOT], [0])
+        self.AOM_556_Probe.set(self.probe_hz, amplitude=1.0)
+        self.AOM_556_Probe.set_att(self.probe_db)
+        delay(self.tof_s)  # Additional free flight/settling before the first image.
+        self.imaging_556_ver()
+        self.initialization()

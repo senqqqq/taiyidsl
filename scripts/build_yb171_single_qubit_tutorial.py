@@ -7,6 +7,7 @@ from pathlib import Path
 from textwrap import dedent, indent
 
 import nbformat
+from tutorial_notebook_format import write_formatted_notebook
 
 ROOT = Path(__file__).resolve().parents[1]
 DESTINATION = ROOT / "docs/tutorials/yb171_single_qubit_tuneup_zh.ipynb"
@@ -75,10 +76,6 @@ def common_setup(cells):
         ROOT = next(p for p in (Path.cwd(), *Path.cwd().parents) if (p / "src/taiyidsl").is_dir())
         if str(ROOT) not in sys.path:
             sys.path.insert(0, str(ROOT))
-
-        from examples.artiq_spectrum.yb171_single_qubit_native import create_atoms, camera_profile
-        from examples.artiq_spectrum.yb171_single_qubit_rb import XY, XVZ, emit_rf_word
-        from examples.artiq_spectrum.yb171_single_qubit_analysis import analyze_run, plot_site
 
         ARTIQ_MASTER = Path(os.getenv("TAIYIDSL_ARTIQ_MASTER", ROOT / "output/native_lab_sources/artiq-master"))
         DEVICE_DB_FILE = ARTIQ_MASTER / "device_db.py"
@@ -216,6 +213,8 @@ def common_setup(cells):
         "code",
         "session",
         """
+        from examples.artiq_spectrum.yb171_single_qubit_native import camera_profile, create_atoms
+
         atoms = create_atoms(ARTIQ_MASTER, **CAMERA_TIMING)
         profile = camera_profile(backend=CAMERA_BACKEND, exposure_control=EXPOSURE_CONTROL, **CAMERA_TIMING)
         if "session" not in globals():
@@ -247,6 +246,11 @@ def common_setup(cells):
         "code",
         "helpers",
         """
+        from examples.artiq_spectrum.yb171_single_qubit_analysis import (
+            analyze_run,
+            plot_site,  # noqa: F401 - 在交互内核中供查看单个格点。
+        )
+
         def gate_pulses(drive):
             pi = Square(drive.pi_duration, amplitude=drive.pi_amplitude, frequency=drive.frequency)
             half = Square(drive.pi2_duration, amplitude=drive.pi2_amplitude, frequency=drive.frequency)
@@ -283,6 +287,8 @@ def common_setup(cells):
         "code",
         "rb-common",
         """
+        from examples.artiq_spectrum.yb171_single_qubit_rb import XY, XVZ, emit_rf_word
+
         RB_DEPTHS, RB_SEQUENCES, RB_SEED = (0, 1, 2, 4, 8, 16), 4, 171
         circuits = generate_rb_sequences(RB_DEPTHS, sequence_count=RB_SEQUENCES, seed=RB_SEED, num_qubits=1)
         depth = SweepParameter("depth", RB_DEPTHS, "")
@@ -1047,7 +1053,7 @@ def main():
         display_name="Python 3 (ipykernel)", language="python", name="python3"
     )
     notebook.metadata.language_info = dict(name="python", version="3.12")
-    nbformat.write(notebook, DESTINATION)
+    write_formatted_notebook(notebook, DESTINATION)
 
 
 if __name__ == "__main__":

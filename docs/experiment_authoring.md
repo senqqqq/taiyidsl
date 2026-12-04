@@ -70,11 +70,14 @@ The summary gives the number of points and shots, the sum of their compiled devi
 For the cyclic bias scan above, assume 0.2 s of fixed work, 20 ms of host work per shot and 0.5 s per bias change. The call IDs appear in the compile summary. With four bias changes and twelve shots, the ARTIQ total is about 2.44 s, including 24 µs of device time.
 
 ```python
-compiled = lab.compile(exp, timing={
-    "overhead_s": 0.2,
-    "shot_overhead_s": 0.02,
-    "call_seconds": {0: 0.0, 1: 0.5, 2: 0.0},
-})
+compiled = lab.compile(
+    exp,
+    timing={
+        "overhead_s": 0.2,
+        "shot_overhead_s": 0.02,
+        "call_seconds": {0: 0.0, 1: 0.5, 2: 0.0},
+    },
+)
 estimate = compiled.estimate_duration()
 print(estimate["known_hardware_s"], estimate["estimated_total_s"])
 ```

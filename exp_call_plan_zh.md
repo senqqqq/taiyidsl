@@ -11,8 +11,10 @@ X = SweepParameter("bias_mV", [10, 20], unit="dimensionless")
 T = SweepParameter("duration", [1, 2, 3], unit="us")
 exp = Experiment("bias_vs_duration", [q])
 
+
 def set_bias(bias_mV):
     source.set_bias_volts(bias_mV * 1e-3)
+
 
 exp.call(source.enable_output)
 with exp.average(2, mode="cyclic"):

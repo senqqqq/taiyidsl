@@ -7,6 +7,7 @@ from taiyidsl.backends.artiq._contracts import (
     _ordered_events,
     _words,
 )
+from taiyidsl.host_calls import HostCallSchedule
 from taiyidsl.host_plan import execution_order, execution_plan_for
 
 
@@ -158,12 +159,25 @@ def _verify_host_order(instance, compiled):
 
     Compare online rather than allocating the full point x shot product.
     """
-    expected = execution_order(execution_plan_for(compiled))
+    plan = execution_plan_for(compiled)
+    expected = execution_order(plan)
+    calls = plan.get("calls", ())
+    needs_shot_boundary = any(site["scope"] != "run" for site in calls)
+    target_checked = False
+    initialized = False
+    root_seen = False
+    call_boundary = None
     state = {"pending": None, "executed": False, "count": 0, "finished": False}
     sentinel = object()
 
     class Adapter:
         def before_shot(self, point, shot):
+            nonlocal call_boundary
+            if calls and not initialized:
+                raise ExportError("Shot started before run initialization")
+            if needs_shot_boundary and call_boundary != (point, shot):
+                raise ExportError("Missing exp.call boundary before shot")
+            call_boundary = None
             if state["pending"] is not None or next(expected, sentinel) != (
                 point,
                 shot,
@@ -183,6 +197,8 @@ def _verify_host_order(instance, compiled):
             state["count"] += 1
 
         def finish(self):
+            if call_boundary is not None:
+                raise ExportError("Extra exp.call boundary after the final shot")
             if state["pending"] is not None or next(expected, sentinel) is not sentinel:
                 raise ExportError("Generated host loop omitted shots")
             state["finished"] = True
@@ -205,7 +221,44 @@ def _verify_host_order(instance, compiled):
         setattr(
             instance, f"point_{point.index}", lambda index=point.index: dispatch(index)
         )
-    instance.initialize_devices = lambda: None
+
+    def initialize():
+        nonlocal initialized
+        if calls and (not root_seen or initialized):
+            raise ExportError("Invalid initialization order at exp.call run boundary")
+        initialized = True
+
+    instance.initialize_devices = initialize
+    checked_calls = 0
+    if calls:
+        schedule = HostCallSchedule(plan, [p.axis_indices for p in compiled.points])
+        validate_target = instance._validate_target
+
+        def check_target():
+            nonlocal target_checked
+            validate_target()
+            target_checked = True
+
+        def check_boundary(point=None, shot=None):
+            nonlocal checked_calls, root_seen, call_boundary
+            if point is None:
+                if not target_checked or root_seen or initialized or shot is not None:
+                    raise ExportError("Unexpected exp.call run boundary")
+                root_seen = True
+            else:
+                if (
+                    not needs_shot_boundary
+                    or not initialized
+                    or call_boundary is not None
+                    or state["pending"] is not None
+                    or state["finished"]
+                ):
+                    raise ExportError("Unexpected exp.call shot boundary")
+                call_boundary = (point, shot)
+            checked_calls += sum(1 for _ in schedule.due(point, shot))
+
+        instance._validate_target = check_target
+        instance._taiyi_host_call = check_boundary
     instance.run()
     if not state["finished"]:
         raise ExportError("Generated host loop did not finish result collection")
@@ -213,4 +266,5 @@ def _verify_host_order(instance, compiled):
         "status": "passed",
         "shots_checked": state["count"],
         "averaging_mode": compiled.averaging_mode,
+        **({"host_calls_checked": checked_calls} if plan.get("calls") else {}),
     }

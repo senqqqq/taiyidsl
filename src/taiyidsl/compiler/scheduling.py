@@ -510,8 +510,9 @@ class Scheduler:
             )
             if duration <= 0:
                 raise CompileError("Trigger width must be nonzero")
+            params = {"camera_frame": p["camera_frame"]} if "camera_frame" in p else {}
             return [
-                ScheduledEvent("trig", p["signal"], 0, duration, {}, node.source)
+                ScheduledEvent("trig", p["signal"], 0, duration, params, node.source)
             ], duration
         if k == "acquire":
             if set(p["qubits"]) - set(self.exp.qubits):
@@ -521,13 +522,20 @@ class Scheduler:
             )
             if duration <= 0:
                 raise CompileError("Acquisition trigger duration must be nonzero")
+            trigger = {"handle": p["handle"]}
+            if self.exp._cameras and "camera" in p["metadata"]:
+                trigger["camera_frame"] = {
+                    "camera": p["metadata"]["camera"],
+                    "kind": "image",
+                    "label": p["handle"],
+                }
             return [
                 ScheduledEvent(
                     "trigger",
                     p["signal"],
                     0,
                     duration,
-                    {"handle": p["handle"]},
+                    trigger,
                     node.source,
                 ),
                 ScheduledEvent(

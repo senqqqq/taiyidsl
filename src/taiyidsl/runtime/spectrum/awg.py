@@ -329,6 +329,11 @@ class SpectrumRunner:
         self._resident_cards = []
         self._persistent_cards = set()
         self.transport_state = "uninitialized"
+        self.on_stage = None
+
+    def _stage(self, name):
+        if self.on_stage is not None:
+            self.on_stage(name)
 
     def run_point(self, manifest, point, artiq_runner):
         if self.transport_state == "unknown":
@@ -390,10 +395,13 @@ class SpectrumRunner:
             for card_id, (item, _) in cards.items():
                 adapter = self.adapters[card_id]
                 touched.append(adapter)
+                self._stage("uploading")
                 adapter.configure(item["contract"])
                 adapter.upload(item["program"], self.cache.load)
+            self._stage("arming")
             for card_id in cards:
                 self.adapters[card_id].arm()
+            self._stage("waiting_ready")
             deadline = time.monotonic() + self.ready_timeout_s
             while cards and not all(self.adapters[name].ready() for name in cards):
                 if time.monotonic() >= deadline:
@@ -401,7 +409,9 @@ class SpectrumRunner:
                 time.sleep(min(0.001, max(0, deadline - time.monotonic())))
             receipt["status"] = "armed"
             # The only transition allowed to emit the experiment's external TTL.
+            self._stage("executing")
             result = artiq_runner(point)
+            self._stage("waiting_complete")
             for card_id in cards:
                 self.adapters[card_id].wait_complete(self.completion_timeout_s)
             receipt["status"] = "complete"
@@ -533,6 +543,7 @@ class SpectrumRunner:
                 # the controller keeps its previous nonzero hold output.
                 continue
             self._resident_cards.append(name)
+            self._stage("uploading")
             self.adapters[name].configure(item["contract"])
             self.adapters[name].upload(item["program"], self.cache.load)
         self._resident_key = key
@@ -604,12 +615,15 @@ class SpectrumRunner:
                     if item["contract"].get("mode", "awg") == "dds":
                         self._persistent_cards.add(name)
                         self.transport_state = "executing"
+                        self._stage("uploading")
                         adapter.configure(item["contract"])
                         adapter.upload(item["program"], None)
                     else:
                         adapter.select_entry(receipt["cards"][name]["entry_step"])
+                self._stage("arming")
                 for name in active:
                     self.adapters[name].arm()
+                self._stage("waiting_ready")
                 deadline = time.monotonic() + self.ready_timeout_s
                 while not all(self.adapters[name].ready() for name in active):
                     if time.monotonic() >= deadline:
@@ -618,7 +632,9 @@ class SpectrumRunner:
                         )
                     time.sleep(min(0.001, max(0, deadline - time.monotonic())))
             receipt["status"] = "armed"
+            self._stage("executing")
             receipt["artiq_result"] = artiq_runner(point)
+            self._stage("waiting_complete")
             for name in active:
                 self.adapters[name].wait_complete(self.completion_timeout_s)
             if self._persistent_cards:

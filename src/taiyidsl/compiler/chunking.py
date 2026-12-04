@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import math
 
+from ..host_calls import missing_binding_message
 from ..ir import CompileError
 
 
@@ -107,6 +108,16 @@ def resolve_auto_chunks(points, plan):
     return {**plan, "chunks": chunks}
 
 
+def host_call_binding_lines(plan):
+    if not plan.get("calls"):
+        return []
+    missing = missing_binding_message(plan["calls"][0])
+    return [
+        "        if not callable(getattr(self, '_taiyi_host_call', None)):",
+        f"            raise RuntimeError({missing!r})",
+    ]
+
+
 def host_loop_lines(plan, *, indent="        "):
     """Emit standalone Python loops directly from the shared compact plan."""
     lines = []
@@ -127,4 +138,6 @@ def host_loop_lines(plan, *, indent="        "):
             f"{indent}for point in {points}:",
             f"{indent}    for shot in range({plan['shots']}):",
         ]
+    if any(site["scope"] != "run" for site in plan.get("calls", ())):
+        lines.append(f"{indent}        self._taiyi_host_call(point, shot)")
     return [*lines, f"{indent}        self._run_shot(point, shot)"]

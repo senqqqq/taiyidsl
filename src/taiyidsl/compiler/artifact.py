@@ -33,6 +33,10 @@ class CompiledExperiment:
     parameters: dict = field(default_factory=dict, kw_only=True)
     host_execution_plan: dict = field(default_factory=dict, kw_only=True)
     _backend: Backend | None = field(default=None, repr=False, compare=False)
+    _call_bindings: tuple = field(default=(), kw_only=True, repr=False, compare=False)
+    _duration_reference: dict = field(
+        default_factory=dict, init=False, repr=False, compare=False
+    )
     _integrity_hash: str = field(init=False, repr=False)
 
     def __post_init__(self):
@@ -79,6 +83,49 @@ class CompiledExperiment:
     def execution_order(self):
         self.assert_integrity()
         return execution_order(self.host_execution_plan)
+
+    def estimate_duration(self, *, timing=None, execution_mode="hardware"):
+        """Return known device windows, exp.call counts and a wall-time estimate.
+
+        Timing references use seconds. `overhead_s` covers once-per-run work,
+        `shot_overhead_s` covers host work per shot, and `call_seconds` maps
+        registered call IDs to durations per invocation. An incomplete timing
+        reference yields an unknown (`None`) total until matching measurements
+        supply the other components.
+
+        `estimated_uploads` counts individual Spectrum card uploads assuming
+        a cold first bank. A compatible bank already resident in the session
+        can reduce the count on the first entry.
+        """
+        from .duration import estimate_duration
+
+        self.assert_integrity()
+        return estimate_duration(self, timing, execution_mode)
+
+    def preview_host_calls(self):
+        """Yield planned host calls with their resolved arguments."""
+        from ..host_calls import call_arguments, scheduled_calls
+
+        self.assert_integrity()
+        for site, point, shot in scheduled_calls(self):
+            coordinates = {} if point is None else self.points[point].coordinates
+            args, kwargs = call_arguments(site, coordinates)
+            yield {
+                "id": site["id"],
+                "name": site["name"],
+                "source": site["source"],
+                "scope": site["scope"],
+                "depth": site["depth"],
+                "point": point,
+                "shot": shot,
+                "args": args,
+                "kwargs": kwargs,
+            }
+
+    def camera_plan(self, name):
+        """Return a snapshot of camera frame slots and physical trigger timing."""
+        self.assert_integrity()
+        return copy.deepcopy(self.metadata.get("camera_plans", {})[name])
 
     def acquisition_plan(self, point=0):
         """Describe expected detector observations, without accessing a detector.
@@ -219,8 +266,14 @@ def assemble_artifact(
     root, setup, mapping = inputs.root, inputs.setup, inputs.mapping
     target, avg, native_contract = inputs.target, inputs.average, inputs.native_contract
     ir = json_value(root)
+    if host_execution_plan.get("calls"):
+        ir["host_calls"] = copy.deepcopy(host_execution_plan["calls"])
     snapshots = {k: q.snapshot() for k, q in experiment.qubits.items()}
     metadata = copy.deepcopy(experiment.metadata)
+    if "camera_plans" in metadata:
+        raise CompileError(
+            "camera_plans metadata is reserved for compiled camera declarations"
+        )
     if getattr(setup, "_transport", None) is not None:
         metadata["transport"] = setup._transport.to_dict()
     if native_contract is not None:
@@ -235,6 +288,21 @@ def assemble_artifact(
             "runtime_prefix_plus_control_and_suffix"
         )
     parameters = json_value(experiment.parameters.to_dict())
+    if experiment._cameras:
+        from .camera import compile_camera_plans
+
+        metadata["camera_plans"] = compile_camera_plans(
+            experiment._cameras,
+            target.name,
+            setup,
+            mapping,
+            points,
+            metadata.get("native_artiq", {}),
+            axes,
+            host_execution_plan,
+            experiment.name,
+            parameters,
+        )
     identity = {
         "ir": ir,
         "qubits": {k: q.to_dict() for k, q in snapshots.items()},
@@ -276,5 +344,6 @@ def assemble_artifact(
         ir,
         parameters=parameters,
         host_execution_plan=host_execution_plan,
+        _call_bindings=tuple(experiment._call_bindings),
         _backend=target,
     )

@@ -1,0 +1,15 @@
+{
+  "device_db": null,
+  "artiq_python": null,
+  "spectrum_lib_dir": null,
+  "cards": {
+    "spcm0": {
+      "serial_number": "SIM_0",
+      "address": "sim:0"
+    },
+    "spcm1": {
+      "serial_number": "SIM_1",
+      "address": "sim:1"
+    }
+  }
+}

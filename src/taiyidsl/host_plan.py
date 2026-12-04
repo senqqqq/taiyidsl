@@ -17,14 +17,18 @@ def execution_plan_for(compiled):
     }
 
 
+def execution_batches(plan):
+    """Yield point sequences that share an averaging loop."""
+    if plan["averaging_scope"] == "chunk":
+        yield from (chunk["points"] for chunk in plan["chunks"])
+    else:
+        yield range(plan["point_count"])
+
+
 def execution_order(plan):
     """Yield global (point, shot) keys, never expand their product in memory."""
     shots = plan["shots"]
-    if plan["averaging_scope"] == "chunk":
-        batches = (chunk["points"] for chunk in plan["chunks"])
-    else:
-        batches = (range(plan["point_count"]),)
-    for points in batches:
+    for points in execution_batches(plan):
         if plan["averaging_mode"] == "cyclic":
             for shot in range(shots):
                 for point in points:

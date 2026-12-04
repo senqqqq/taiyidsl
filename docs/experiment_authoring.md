@@ -22,6 +22,70 @@ Use a `Section` or `@qubit_operation` to reuse a subtree. Where independent qubi
 
 An explicit parallel request still has to fit the hardware. Two logical signals may map to one DDS or contend for another exclusive resource. A timed Square can prepare the next configuration during the preceding output and change parameters back-to-back if programming throughput permits. The compiler rejects infeasible timing. Legacy single-tone and RAM paths have different preparation windows. Adjacent Squares with identical parameters on the same signal may lower to one continuous RF output. To require RF-off between gates, insert an explicit `delay` and check its duration against the selected path. See the [Square timing contract](square_timing.md).
 
+## Run Python at a host loop boundary
+
+`exp.call(fn, *args, **kwargs)` registers a synchronous Python callable. The function runs in the Python process that calls `session.run(compiled)`. A bound instrument method or notebook closure can therefore use an existing connection.
+
+```python
+exp.call(source.enable_output)
+with exp.average(2):
+    with exp.sweep(bias):
+        exp.call(source.set_bias, bias)
+        with exp.sweep(duration):
+            exp.call(log_settings, bias, width_s=duration)
+            with exp.realtime():
+                trig(q.readout, width=duration)
+```
+
+| Placement | When it runs |
+| --- | --- |
+| Before the average | Once per run, after target preflight and before run initialization |
+| Before another sweep | Once on entry to the current axis-index prefix |
+| Before the shot body | Once for every executed point and shot, before detector preparation, card arming and kernel submission |
+
+Cyclic averaging revisits outer scan positions each pass. Sequential averaging executes all shots at each complete point before advancing. Equal values at different indices are separate positions. With chunk-scoped averaging, each chunk starts a fresh traversal. Global averaging keeps its traversal across upload boundaries. Multiple prefix calls execute in source order and each must return before execution proceeds. Include instrument settling in your callable when necessary.
+
+Inside an average, a call before the first sweep runs once per cyclic pass or once per sequential averaging batch. In an experiment without sweeps, a call before the shot body runs once per shot.
+
+Use active sweep parameters and literal arguments. Scan values are passed in base units, including seconds, Hz and radians. Lists, tuples and string-keyed dictionaries can contain nested scan references. Capture live instruments in the callable. Compilation snapshots constant arguments. The export stores the call descriptions. Iterate `compiled.preview_host_calls()` to inspect the source location, sweep depth, order and resolved arguments offline. Rebuild and compile the experiment after restarting Python to restore its function bindings.
+
+The first release supports host prefixes on ordinary ARTIQ, mixed ARTIQ/Spectrum and standalone Spectrum sessions. It supports side effects such as setting a power supply or logging a point. A return value cannot parameterize a pulse. Streamed execution with recovery rejects these calls. A callback exception stops the run before the waiting shot. Prior completed shots appear in the partial receipt. The worker does not retry a callback if an acknowledgement is lost.
+
+Declare the camera with `exp.camera()` and bind its client in `session.run(..., cameras=...)`. The session arms once before the first shot, runs the planned triggers and collects the final archive receipt. An `acquire` associated with that camera uses `metadata={"camera": "science"}`. Other detector observations require an adapter on a supported runner. See [Camera acquisition](camera_acquisition_zh.md) and [detector adapters](readout_adapters.md).
+
+The [Chinese notebook](tutorials/exp_call_zh.ipynb) runs the complete public session against an offline worker.
+
+## Estimate duration and follow a run
+
+In Jupyter, ordinary ARTIQ, ARTIQ/Spectrum and standalone Spectrum sessions display the compile summary and update one progress bar below the running cell.
+
+```python
+compiled = lab.compile(exp)
+with lab.connect() as session:
+    receipt = session.run(compiled)
+```
+
+The summary gives the number of points and shots, the sum of their compiled device windows and the expected number of invocations of each Python callback. Device windows include scheduled preparation and backend padding. The estimated total covers the time inside `session.run()`, including export or card setup, uploads, host waits and callbacks. On a first run with unknown host costs, the total reads **待估算**. Provide known costs at compile time or use a successful matching run from the current working directory's `output/run_timing/`. Hardware, demonstration workers and injected SDKs have separate histories.
+
+For the cyclic bias scan above, assume 0.2 s of fixed work, 20 ms of host work per shot and 0.5 s per bias change. The call IDs appear in the compile summary. With four bias changes and twelve shots, the ARTIQ total is about 2.44 s, including 24 µs of device time.
+
+```python
+compiled = lab.compile(
+    exp,
+    timing={
+        "overhead_s": 0.2,
+        "shot_overhead_s": 0.02,
+        "call_seconds": {0: 0.0, 1: 0.5, 2: 0.0},
+    },
+)
+estimate = compiled.estimate_duration()
+print(estimate["known_hardware_s"], estimate["estimated_total_s"])
+```
+
+During execution, the cell shows the current scan coordinates, averaging pass or shot within the point, callback or device stage, elapsed time and estimated time remaining. The remaining-time estimate uses observed costs as shots and callbacks complete. The completed-shot counter advances on execution confirmation. A failed callback leaves the bar at the confirmed count and shows the failing coordinates and callback. A successful final status appears after the execution receipt is saved.
+
+In a script, use `lab.compile(exp, summary=True)` and `session.run(compiled, progress=True)` to show the summary and text progress. Set either option to `False` for quiet output. Passing a callable as `progress` delivers a snapshot at each state transition. Snapshot indices `point` and `shot` are zero-based, matching `receipt["completed_shots"]`. Coordinates use base units and the display uses the declared sweep units. The receipt's `timing["elapsed_s"]` is sampled when preparing the receipt. The final displayed elapsed time includes publishing it.
+
 ## Express exact offsets with a Python helper
 
 The [parallel experiments example](../examples/parallel_experiments.py) defines a two-pulse branch.

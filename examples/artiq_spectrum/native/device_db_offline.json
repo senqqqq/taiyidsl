@@ -1,0 +1,9 @@
+{
+  "ttl_Orca_Cam": "example_camera_out",
+  "example_camera_out": {
+    "type": "local",
+    "module": "artiq.coredevice.ttl",
+    "class": "TTLOut",
+    "arguments": {"channel": 5}
+  }
+}

@@ -62,6 +62,7 @@ def native_event(event, factor):
 
 
 class ArtiqSpectrumBackend(Backend):
+    supports_host_calls = True
     name = "artiq_spectrum"
     version = "8"
     target = "ARTIQ 9 master / M4i.6631-x8 AWG sequence and DDS20 transport"

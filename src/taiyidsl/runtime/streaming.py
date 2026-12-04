@@ -147,6 +147,10 @@ class StreamingRunner:
     ):
         """Resume only journal-safe shots; unknown physical outcomes stop by default."""
         artifact.verify()
+        if artifact.host_execution_plan.get("calls"):
+            raise ValueError(
+                "Streamed execution cannot replay exp.call; use session.run(compiled)"
+            )
         state = _RunState(
             session_id=run_store.start_session(artifact.sha256),
             previous_cache=getattr(self.spectrum_runner, "cache", None),

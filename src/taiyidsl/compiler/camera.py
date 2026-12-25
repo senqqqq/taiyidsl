@@ -9,6 +9,7 @@ from fractions import Fraction
 from ..dsl.camera import camera_profile, seconds
 from ..host_plan import execution_batches
 from ..ir import CompileError
+from ..native.declarations import NATIVE_PHASES
 from .duration import device_window_ticks
 from .timebase import native_factor
 
@@ -144,8 +145,8 @@ def _native_sections(native, point):
     if program.get("kind") != "native_program":
         return before, after
     declarations = native["points"][point]
-    for phase in ("prefix", "timed", "suffix"):
-        for call in declarations[phase]:
+    for phase in NATIVE_PHASES:
+        for call in declarations.get(phase, ()):
             name = call["stage"]
             stage = program["stages"][name]
             component = program["components"][stage["component"]]
@@ -156,7 +157,7 @@ def _native_sections(native, point):
                 f"{stage['component']}.{stage['method']}",
                 dict(zip(stage["arguments"], call["args"], strict=True)),
             )
-            (after if phase == "suffix" else before).extend(frames)
+            (after if phase in {"suffix", "tail"} else before).extend(frames)
     for name in program["lifecycle"]["after_shot"]:
         component = program["components"][name]
         after.extend(

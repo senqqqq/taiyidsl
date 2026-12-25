@@ -541,6 +541,10 @@ def compose_native_source(compiled, native, source, epochs):
         new_body.append(
             _statement(f"if now_mu() < t0 + {drain_end}:\n    at_mu(t0 + {drain_end})")
         )
+        # Preserve the old per-shot handoff: never enter a runtime tail before
+        # the last physical event or insert a break between native calls.
+        for call in declaration.get("tail", ()):
+            new_body.append(_call(call["method"], call.get("args", ())))
         if finalize_method is not None:
             new_body.append(_call(finalize_method))
         new_body.append(_statement("self.core.wait_until_mu(now_mu())"))
@@ -551,6 +555,7 @@ def compose_native_source(compiled, native, source, epochs):
                 "prefix": declaration.get("prefix", []),
                 "timed": timed_report,
                 "suffix": suffix_report,
+                "tail": declaration.get("tail", []),
                 "body_method": body.name,
                 "epoch": epochs[point.index],
                 "logical_origin_mu_from_B": point.origin_mu,

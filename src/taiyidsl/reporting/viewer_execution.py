@@ -110,6 +110,7 @@ def execution_axis(compiled):
                 "has_awg": awg is not None,
                 "layout": dict(layouts[point.index]),
                 "native_prefix_duration_unknown": bool(native and native["prefix"]),
+                "native_tail_duration_unknown": bool(native and native.get("tail")),
             }
         )
     return {

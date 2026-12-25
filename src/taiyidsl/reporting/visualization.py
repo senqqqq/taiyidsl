@@ -658,7 +658,7 @@ const PulseSheet = (() => {
       el('reference').textContent='Consecutive known control windows, '+
         'not measured wall-clock time. '+
         'Host intervals are unknown and omitted at dashed execution boundaries; '+
-        'an untimed native prefix is also omitted. '+
+        'untimed native prefixes and tails are also omitted. '+
         'No pulse, delay or known card tail is shortened. '+
         'Each execution replays its own compiled phase reference; '+
         'concatenation changes only display coordinates. '+

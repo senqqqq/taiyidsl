@@ -56,17 +56,6 @@ def native_lifecycle(compiled):
             cursor = stop
         item = {
             "index": point.index,
-            "prefix": [
-                {
-                    "method": call.get("component_method", call["method"]),
-                    **({"component": call["component"]} if "component" in call else {}),
-                    "args": call["args"],
-                    "duration_s": None,
-                    "time_reference": "before_control_epoch_runtime_duration",
-                    "waveform": "opaque_not_simulated",
-                }
-                for call in calls["prefix"]
-            ],
             "control_duration_s": float(duration),
             "suffix": suffix,
             "carrier_references": [
@@ -83,6 +72,21 @@ def native_lifecycle(compiled):
                 if event.kind == "spectrum_region"
             ],
         }
+        for phase, reference in (
+            ("prefix", "before_control_epoch_runtime_duration"),
+            ("tail", "after_physical_window_runtime_duration"),
+        ):
+            item[phase] = [
+                {
+                    "method": call.get("component_method", call["method"]),
+                    **({"component": call["component"]} if "component" in call else {}),
+                    "args": call["args"],
+                    "duration_s": None,
+                    "time_reference": reference,
+                    "waveform": "opaque_not_simulated",
+                }
+                for call in calls.get(phase, ())
+            ]
         if timed:
             # Use actual owned pulse events, not the Spectrum region boundary:
             # a region may begin with a deliberately requested zero-output delay.
@@ -165,6 +169,7 @@ def native_lifecycle_html(compiled, *, program_path=None):
     if lifecycle is None:
         return ""
     has_timed = any(point.get("timed") for point in lifecycle["points"])
+    has_tail = any(point.get("tail") for point in lifecycle["points"])
     rows = []
     for point in lifecycle["points"]:
         prefix = " → ".join(_call(call) for call in point["prefix"]) or "None"
@@ -177,6 +182,10 @@ def native_lifecycle_html(compiled, *, program_path=None):
             )
             or "None"
         )
+        tail_column = ""
+        if has_tail:
+            tail = " → ".join(_call(call) for call in point.get("tail", []))
+            tail_column = f"<td>{tail}<br>runtime duration; after physical window</td>"
         timed_column = ""
         references = (
             "<br>".join(
@@ -213,7 +222,8 @@ def native_lifecycle_html(compiled, *, program_path=None):
             f"<tr><td>{point['index']}</td><td>{prefix}<br>runtime duration; "
             "before control T0</td>"
             f"{timed_column}<td>0–{duration_us:.12g} µs<br>control duration: "
-            f"{duration_us:.12g} µs</td><td>{suffix}</td><td>{references}</td></tr>"
+            f"{duration_us:.12g} µs</td><td>{suffix}</td>{tail_column}"
+            f"<td>{references}</td></tr>"
         )
     link = (
         f'<a href="{_text(program_path)}">Top-level ARTIQ kernel source</a> · '
@@ -235,7 +245,7 @@ def native_lifecycle_html(compiled, *, program_path=None):
         component_note = (
             "<p>Independent native components: "
             + _text(", ".join(lifecycle["components"]))
-            + ". initialize: once per session; after_shot: after every shot; "
+            + ". Optional hooks: initialize per context; after_shot per shot; "
             "finalize: once at session end. Components and initialization state "
             "are retained across chunk bindings.</p>"
         )
@@ -245,7 +255,8 @@ def native_lifecycle_html(compiled, *, program_path=None):
         'border-left:4px solid #087f78;background:#f4f8f5;line-height:1.6">'
         "<strong>Native kernel lifecycle · control epoch T0</strong>"
         "<p>One top-level kernel per shot: native prefix → control epoch → "
-        "compiled control → native readout → after-shot cleanup / final wait. "
+        "compiled control → strict suffix → optional runtime tail → "
+        "optional cleanup / final wait. "
         "Full shot duration is unknown. Native prefix time is excluded from "
         "the carrier phase reference; native waveforms are opaque and are not "
         "simulated. The plots below show the compiled control window only."
@@ -257,7 +268,8 @@ def native_lifecycle_html(compiled, *, program_path=None):
         "<thead><tr><th>Point</th><th>Native prefix</th>"
         + timed_header
         + "<th>Compiled control from T0</th><th>Native suffix from T0</th>"
-        "<th>AWG carrier reference</th>"
+        + ("<th>Native tail</th>" if has_tail else "")
+        + "<th>AWG carrier reference</th>"
         "</tr></thead><tbody>"
         + "".join(rows)
         + "</tbody></table></div><p>Initialization: "

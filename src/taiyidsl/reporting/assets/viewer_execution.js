@@ -83,7 +83,8 @@
       start_s: number(start), end_s: number(end),
       start_fraction: pair(start), end_fraction: pair(end),
       unknown_boundary: true,
-      native_prefix_duration_unknown: metadata.native_prefix_duration_unknown};
+      native_prefix_duration_unknown: metadata.native_prefix_duration_unknown,
+      native_tail_duration_unknown: metadata.native_tail_duration_unknown};
   }
   function selectExecutions(axis, options = {}) {
     const {start = 0, count = 50, point = null, shot = null, projection = 'control'} = options;

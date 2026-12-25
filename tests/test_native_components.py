@@ -446,3 +446,58 @@ def test_component_calls_record_the_experiment_source(tmp_path):
         program.prepare_MOT()
     call = exp.root.children[0].children[0].children[0]
     assert call.source == f"{__file__}:{line}"
+
+
+def test_explicit_tail_runs_after_drain_without_a_hidden_hook(tmp_path, monkeypatch):
+    from taiyidsl.reporting.native_view import native_lifecycle, native_lifecycle_html
+
+    path = tmp_path / "native_component_prep.py"
+    path.write_text(SOURCE, encoding="utf-8")
+    atoms = NativeModule.from_package(
+        root=tmp_path,
+        entry="native_component_prep:Routines",
+        resources=("native_ttl",),
+        name="prep",
+        initialize="initialize",
+        finalize="finish",
+        methods={
+            "timed": {"timing": ("prefix", "suffix", "tail"), "duration": 8 * ns},
+            "after": {"timing": "tail"},
+        },
+    )
+    q = Qubit("q")
+    exp = Experiment("explicit_tail", [q])
+    with exp.average(2), exp.realtime():
+        atoms.timed(16)
+        with exp.triggered_sequence(group="g"):
+            play(q.rf, Square(400 * ns, frequency=150e6, amplitude=0.2))
+        atoms.timed(8)
+        atoms.after()
+        atoms.timed(32)
+    compiled = lab().compile(exp)
+    point = native_lifecycle(compiled)["points"][0]
+    assert point["suffix"][0]["duration_mu"] == 8
+    assert [(c["method"], c["duration_s"]) for c in point["tail"]] == [
+        ("after", None),
+        ("timed", None),
+    ]
+    assert "prep.after() → prep.timed(32)" in native_lifecycle_html(compiled)
+    compiled.export(tmp_path / "export")
+    source = (tmp_path / "export/artiq/experiment.py").read_text()
+    assert "_taiyi_native_after_shot" not in source
+    with component_runtime(source, tmp_path, monkeypatch) as (generated, clock, _):
+        runtime = generated()
+        runtime.build()
+        runtime.initialize_devices()
+        for _ in range(2):
+            clock.trace.clear()
+            runtime.point_0()
+            start = runtime.native_physical_base_mu
+            end = round(compiled.estimate_duration()["point_durations_s"][0] * 1e9)
+            assert clock.trace[-2:] == [
+                ("native.off", start + end),
+                ("wait", start + end + 32),
+            ]
+        runtime.finalize_native_session()
+        obj = runtime._native_prep
+        assert (obj.init_count, obj.shot_count, obj.final_count) == (1, 2, 1)

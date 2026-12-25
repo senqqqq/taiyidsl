@@ -202,11 +202,16 @@ def estimate_duration(compiled, timing, execution_mode):
     if manual or supplied:
         sources.append("manual")
     native = compiled.metadata.get("native_artiq", {})
-    prefixes = dict.fromkeys(
-        call.get("component_method", call["method"])
-        for point in native.get("points", ())
-        for call in point.get("prefix", ())
-    )
+
+    def runtime_methods(phase):
+        return list(
+            dict.fromkeys(
+                call.get("component_method", call["method"])
+                for point in native.get("points", ())
+                for call in point.get(phase, ())
+            )
+        )
+
     return {
         "total_shots": total,
         "estimated_uploads": _estimated_uploads(compiled),
@@ -216,7 +221,8 @@ def estimate_duration(compiled, timing, execution_mode):
         "calls": calls,
         "timing": profile,
         "timing_source": "+".join(sources) or None,
-        "runtime_native_prefixes": list(prefixes),
+        "runtime_native_prefixes": runtime_methods("prefix"),
+        "runtime_native_tails": runtime_methods("tail"),
     }
 
 
@@ -268,6 +274,10 @@ def compilation_summary(compiled):
         lines.append(
             "原生准备阶段耗时由运行测得："
             + "、".join(estimate["runtime_native_prefixes"])
+        )
+    if estimate["runtime_native_tails"]:
+        lines.append(
+            "原生收尾阶段耗时由运行测得：" + "、".join(estimate["runtime_native_tails"])
         )
     if wall is None:
         lines.append("初始化、主机等待及回调耗时可由同配置的运行记录或手动参考估算。")

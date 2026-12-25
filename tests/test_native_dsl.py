@@ -247,3 +247,18 @@ def test_exact_trigger_lead_gap_is_accepted(package):
         e for e in compiled.points[0].physical_events if e.kind == "spectrum_program"
     )
     assert program.params["trigger_relative_mu"] == 1000000
+
+
+@pytest.mark.parametrize("next_step", ["control", "suffix", "timed", "prefix"])
+def test_no_return_to_control_after_runtime_tail(package, next_step):
+    exp = Experiment("tail_order", [])
+    with exp.average(1), exp.realtime():
+        delay("camera", us)
+        package.kernel("prepare_MOT", timing="tail")(us)
+        if next_step == "control":
+            delay("camera", us)
+        else:
+            duration = None if next_step == "prefix" else 8 * us
+            package.kernel("execute_readout", timing=next_step, duration=duration)()
+    with pytest.raises(CompileError, match="cannot follow|must precede"):
+        LabConfig.load(LAB).compile(exp)

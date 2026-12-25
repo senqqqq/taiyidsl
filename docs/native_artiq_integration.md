@@ -75,7 +75,7 @@ with exp.average(100):
 
 `prepare_MOT()` is a small DSL helper that records two proxies. The external `@kernel` methods retain their native device operations. There is no host relaunch between them. `exp.stage` is optional for ordinary DSL grouping and is unnecessary here.
 
-The single-package mode accepts one outer realtime block and a serial sequence of native prefix, optional timed tail, control body and suffix. Native calls must be direct children of realtime. Nesting them in `parallel`, `repeat`, `case` or `serial` is rejected. Use an outer `average/sweep` for repeated shots and points. Native methods can retain their own finite loops. Positional arguments can be scalars, lists, physical quantities or sweep values and are bound per point.
+The single-package mode accepts one outer realtime block and a serial sequence of native prefix, optional timed prelude, control body, strict suffix and runtime tail. Native calls must be direct children of realtime. Nesting them in `parallel`, `repeat`, `case` or `serial` is rejected. Use an outer `average/sweep` for repeated shots and points. Native methods can retain their own finite loops. Positional arguments can be scalars, lists, physical quantities or sweep values and are bound per point.
 
 ## Execution and phase boundaries
 
@@ -84,7 +84,7 @@ The single-package mode accepts one outer realtime block and a serial sequence o
 3. After the prefix the composer calls `break_realtime()` and selects a legal physical base B. The logical control origin is **T0 = B + origin_mu**. It runs the actual preparation tail declared `timing="timed"` and asserts its exact cursor duration. In GreenMOT, T0 marks the start of this tail. The one-argument `delay(...)` following the tail sets the requested gap between preparation completion and the control gates. A sweep can bind this gap per point.
 4. `_taiyi_body_i(B)` preserves the trigger lead, pre-roll and internal ARTIQ events. It introduces no reset, break, host round trip or terminal wait. The AWG runs all gates, delays and virtual Z operations from one group launch. The composer rejects an early generated event that would overlap an opaque timed tail. It cannot back-schedule into that native call. With the example's 512 ns lead, the gap after preparation must be at least 512 ns.
 5. The native suffix starts at the **logical end of the control body**, even if a card still has trailing padding. It declares an exact cursor duration, checked on return. Both an overrun and an underrun fail. The timed-tail and suffix call-graph audits reject reset, break, wait, hardware counter reads, `while`, RPC and dynamic calls.
-6. After allowing for remaining physical Spectrum occupancy, the composer calls the optional per-shot finalizer and performs the shot's final wait. A finalizer may break or wait but cannot reset. The host checks card completion and collects results.
+6. After both the suffix and remaining physical Spectrum occupancy, the composer emits `timing="tail"` calls in source order, then the optional per-shot hook and final wait. Tail calls may break or wait but cannot reset. No implicit break or host round trip separates them. The host checks card completion and collects results.
 
 `native_control_t0_mu` and `native_physical_base_mu` expose T0 and B. Each qubit exposes its persistent drive-frame offset F in radians as `native_terminal_f_<uid>`. Legacy provenance fields `native_terminal_h_<uid>` and `native_terminal_v_<uid>` satisfy H = F + V. Consumers of F must not subtract V again. A phase-sensitive suffix declares `phase_sensitive=True` and explicitly consumes terminal phase attributes. Intensity readout can declare `False`.
 
@@ -130,7 +130,7 @@ Source auditing and cursor-duration checks provide specific evidence. They canno
 | Native preparation with a variable break | Prefix, before the explicit control epoch | Unknown duration outside the control phase reference |
 | A preparation tail requiring a fixed gap to the first gate | `timed` tail and an explicit `delay` | Exact cursor-duration assertion, no break/reset. Only shot-reference mode counts the tail toward carrier phase. |
 
-Ordinary `with exp.realtime()` collects DSL nodes with known timing relationships. Python still runs when building the experiment. Realtime entry and exit create no T0, frame reset, AWG synchronization or trigger. Native mode adds prefix/timed/suffix declarations. The timed tail, control body and suffix have static timing relative to T0, while the prefix retains its runtime-dependent duration.
+Ordinary `with exp.realtime()` collects DSL nodes with known timing relationships. Python still runs when building the experiment. Realtime entry and exit create no T0, frame reset, AWG synchronization or trigger. The timed prelude, control body and strict suffix have static timing relative to T0. Prefix and tail have runtime-dependent durations.
 
 The existing `taiyidsl.prepare(q, protocol=...)` is a finite TTL protocol written outside realtime. A user-defined `prepare_MOT()` can instead be a DSL helper or a native proxy. Its implementation determines where it belongs.
 

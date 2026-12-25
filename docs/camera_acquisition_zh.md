@@ -71,7 +71,7 @@ before_gate = NativeStage(
 )
 ```
 
-[原生实现](../examples/artiq_spectrum/native_stages/imaging.py)在 `take_image` 中控制成像光和相机 TTL。混合后端按每个扫描点生成一个顶层 kernel，依次调用注册的原生方法并启动 Spectrum。原生准备阶段遵循 `prefix`、定时阶段及门序列结束后 `suffix` 的顺序。含阻塞等待的原生读出可用模块的 `after_shot` 和 `after_shot_frames`。纯 ARTIQ 实验可以用下节的 DSL 脉冲接口。Spectrum 卡内已开始播放的波形遵循自己的采样时序。
+[原生实现](../examples/artiq_spectrum/native_stages/imaging.py)在 `take_image` 中控制成像光和相机 TTL。混合后端按每个扫描点生成一个顶层 kernel，依次调用注册的原生方法并启动 Spectrum。原生准备阶段遵循 `prefix`、定时阶段及门序列结束后 `suffix` 的顺序。含阻塞等待的原生读出可以在 `suffix` 后显式调用 `timing="tail"` 的方法；`after_shot` 和 `after_shot_frames` 仍支持旧组件，同一次曝光不要重复声明。纯 ARTIQ 实验可以用下节的 DSL 脉冲接口。Spectrum 卡内已开始播放的波形遵循自己的采样时序。
 
 MOT 教程现有的 `read_and_restore()` 间接调用 `imaging_399_hor()`，已经产生三次下降沿。应把三个有序帧角色登记到 `after_shot_frames`，并使用与该波形匹配的相机配置。原生代码的位置已知而准确时刻未知时，计划保存先后顺序，`start_s` 为 `None`。实验室仍需核对原生方法的真实触发、有效电平和相邻脉冲的间隔。
 

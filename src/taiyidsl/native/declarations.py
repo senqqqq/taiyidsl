@@ -15,6 +15,8 @@ from ..dsl.values import SweepParameter, resolve, validate_value
 from ..ir import CompileError
 from ..units import Quantity
 
+NATIVE_PHASES = ("prefix", "timed", "suffix", "tail")
+
 
 def _identifier(value, label, *, dotted=False):
     parts = value.split(".") if isinstance(value, str) else []
@@ -40,17 +42,17 @@ def _package_entry(entry):
 
 def _validate_stage(timing, duration, phase_sensitive, end_boundary):
     """Validate timing declarations without constructing a package or call."""
-    if timing not in {"prefix", "timed", "suffix"}:
-        raise ValueError("Native timing must be prefix, timed or suffix")
+    if timing not in NATIVE_PHASES:
+        raise ValueError("Native timing must be prefix, timed, suffix or tail")
     if end_boundary is not None and (
         not isinstance(end_boundary, str) or not end_boundary.strip()
     ):
         raise ValueError("end_boundary must be a nonempty description")
     if type(phase_sensitive) is not bool:
         raise TypeError("phase_sensitive must be boolean")
-    if timing == "prefix":
+    if timing in {"prefix", "tail"}:
         if duration is not None or phase_sensitive or end_boundary is not None:
-            raise ValueError("Native prefix is outside the control phase epoch")
+            raise ValueError(f"Native {timing} is outside the control phase epoch")
     elif duration is None:
         raise ValueError(f"Native {timing} requires an exact duration")
     else:
@@ -160,7 +162,8 @@ class NativeKernelPackage:
         Prefix calls execute before the control epoch and may have variable
         duration. Timed calls form a fixed-duration prelude inside control T0.
         Suffix calls begin at the logical control end, require an exact
-        cursor duration and must not reset/break/wait. Native code can consume
+        cursor duration and must not reset/break/wait. Tail calls run in order
+        after the physical window without a duration contract. Native code can consume
         the exported control epoch and terminal frame attributes explicitly.
         """
         _identifier(method, "kernel method")
@@ -239,12 +242,14 @@ def split_native_body(body):
     package = calls[0].params["package"]
     if any(node.params["package"] != package for node in calls):
         raise CompileError("One native package per shot is supported")
-    prefix, timed, control, suffix = [], [], [], []
+    prefix, timed, control, suffix, tail = [], [], [], [], []
     state = "prefix"
     for node in children:
         if node.kind != "native_call":
-            if state == "suffix":
-                raise CompileError("Compiled operations cannot follow a native suffix")
+            if state in {"suffix", "tail"}:
+                raise CompileError(
+                    f"Compiled operations cannot follow a native {state}"
+                )
             if node.kind == "native_delay":
                 if state != "timed":
                     raise CompileError(
@@ -277,10 +282,13 @@ def split_native_body(body):
             )
             timed.append(node)
         else:
-            if not control:
-                raise CompileError("Native suffix requires a preceding control body")
-            state = "suffix"
-            suffix.append(node)
+            timing = node.params["timing"]
+            if state not in {"control", "suffix", "tail"}:
+                raise CompileError(f"Native {timing} requires a preceding control body")
+            if state == "tail" and timing != "tail":
+                raise CompileError("Native suffix cannot follow a native tail")
+            state = timing
+            (tail if timing == "tail" else suffix).append(node)
     if not any(node.kind not in {"native_timed", "native_delay"} for node in control):
         raise CompileError("Native composition requires a compiled control body")
     from .audit import audit_native_sources
@@ -295,19 +303,20 @@ def split_native_body(body):
         "prefix": prefix,
         "timed": timed,
         "suffix": suffix,
+        "tail": tail,
     }
 
 
 def bind_native_point(contract, coordinates, index, setup, logical=()):
     """Bind native arguments and strict suffix durations before source emission."""
     tick = Fraction(str(setup.spectrum.artiq_tick_seconds))
-    point = {"index": index, "prefix": [], "timed": [], "suffix": []}
+    point = {"index": index, **{phase: [] for phase in NATIVE_PHASES}}
     timed_events = {
         event.params["native_call_index"]: event
         for event in logical
         if event.kind == "native_timed"
     }
-    for kind in ("prefix", "timed", "suffix"):
+    for kind in NATIVE_PHASES:
         for call_index, node in enumerate(contract.get(kind, ())):
             p = node.params
             entry = {
@@ -327,7 +336,7 @@ def bind_native_point(contract, coordinates, index, setup, logical=()):
                 )
             if p.get("end_boundary") is not None:
                 entry["end_boundary"] = p["end_boundary"]
-            if kind != "prefix":
+            if kind in {"timed", "suffix"}:
                 duration = resolve(p["duration"], coordinates, "time") / tick
                 if duration.denominator != 1 or duration < 0:
                     raise CompileError(

@@ -13,6 +13,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from ..ir import CompileError
+from .declarations import NATIVE_PHASES
 
 _ARTIQ_PRIMITIVES = {
     "at_mu",
@@ -552,7 +553,7 @@ class _Audit:
 def audit_native_sources(package: dict, calls: list[dict]) -> dict:
     """Validate source pins and native control boundaries without importing code.
 
-    ``prefix`` permits runtime cursor recovery. ``timed`` and ``suffix`` reject
+    Prefix and tail permit runtime cursor recovery. Timed and suffix stages reject
     reset, break and blocking waits through the pinned helper call graph. A timed
     cooling entry does not make an earlier MOT prefix strict: timing roles are
     audited independently, even when they share helper methods. Durations remain
@@ -572,7 +573,7 @@ def audit_native_sources(package: dict, calls: list[dict]) -> dict:
         entries.append(audit.check_entry({"method": finalize, "args": []}, "finalize"))
     for call in calls:
         timing = call.get("timing")
-        if timing not in {"prefix", "timed", "suffix"}:
+        if timing not in NATIVE_PHASES:
             _fail(f"Unsupported native call timing {timing!r}")
         entries.append(audit.check_entry(call, timing))
     return {

@@ -373,7 +373,9 @@ class NativeProgram:
             "lifecycle": lifecycle,
             "build_method": "build",
             "initialize_method": "initialize_native_once",
-            "finalize_method": "_taiyi_native_after_shot",
+            "finalize_method": "_taiyi_native_after_shot"
+            if lifecycle["after_shot"]
+            else None,
             "session_finalize_method": "finalize_native_session",
             "phase_reference": "control_epoch",
         }

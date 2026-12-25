@@ -104,11 +104,11 @@ def direct_methods(component, name, methods, shared):
             raise ValueError(f"Unknown native method options: {sorted(extra)}")
         signature = _signature(component, method)
         frame = spec.pop("frame", None)
-        if frame is not None:
-            if "frame" in signature.parameters:
-                raise ValueError(
-                    f"Kernel parameter frame conflicts with camera labels on {method}"
-                )
+        if frame is not None and "frame" in signature.parameters:
+            raise ValueError(
+                f"Kernel parameter frame conflicts with camera labels on {method}"
+            )
+        if frame is not None and not callable(frame):
             if (
                 not isinstance(frame, Mapping)
                 or not {"device", "polarity", "width"} <= frame.keys()
@@ -123,6 +123,16 @@ def direct_methods(component, name, methods, shared):
                 )
         timing = spec.pop("timing", "auto")
         if timing == "auto":
+            timing = ("prefix", "suffix")
+        if isinstance(timing, tuple):
+            if timing not in (
+                ("prefix", "suffix"),
+                ("prefix", "tail"),
+                ("prefix", "suffix", "tail"),
+            ):
+                raise ValueError("Expected prefix followed by suffix and/or tail")
+            if "suffix" not in timing and spec.get("duration") is not None:
+                raise ValueError("A duration requires a strict native stage")
             if spec.get("phase_sensitive") or spec.get("end_boundary") is not None:
                 raise ValueError(
                     "Declare explicit native timing for phase or boundary metadata"
@@ -145,29 +155,39 @@ def _call(package, method, signature, frame, timing, spec, /, *args, **kwargs):
     parent = exp._stack[-1]
     if parent.kind != "realtime":
         raise ValueError("Native calls must be direct realtime children")
+    label = kwargs.pop("frame", method) if frame is not None else None
+    bound = signature.bind(*args, **kwargs)
+    bound.apply_defaults()
     frames = []
     if frame is not None:
-        label = kwargs.pop("frame", method)
         if not exp._cameras:
             raise ValueError(
                 "Native imaging calls require exp.camera in this experiment"
             )
         camera = next(iter(exp._cameras.values()))
-        frames.append(camera.native_frame(label, **frame))
-    bound = signature.bind(*args, **kwargs)
-    bound.apply_defaults()
-    if timing == "auto":
-        timing = (
-            "suffix"
-            if any(
-                n.kind != "native_call" or n.params["timing"] == "suffix"
-                for n in parent.children
-            )
-            else "prefix"
+        records = (
+            frame(label, **bound.arguments)
+            if callable(frame)
+            else [dict(frame, label=label)]
         )
+        frames = [camera.native_frame(**record) for record in records]
+        if not frames:
+            raise ValueError("A native imaging call must declare its frames")
+    if isinstance(timing, tuple):
+        # The first post-control phase wins. Only an explicit opt-in permits
+        # the same method to be reused once a runtime tail has begun.
+        previous = parent.children[-1] if parent.children else None
+        if previous is None or (
+            previous.kind == "native_call" and previous.params["timing"] == "prefix"
+        ):
+            timing = "prefix"
+        elif previous.kind == "native_call" and previous.params["timing"] == "tail":
+            timing = timing[-1]
+        else:
+            timing = timing[1]
     options = (
         (None, False, None)
-        if timing == "prefix"
+        if timing in {"prefix", "tail"}
         else (
             spec.get("duration"),
             spec.get("phase_sensitive", False),

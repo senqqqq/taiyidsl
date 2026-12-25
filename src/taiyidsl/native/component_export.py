@@ -132,17 +132,12 @@ def component_loader(program, pins, frame_names, legacy_loader):
     for name in program["lifecycle"]["initialize"]:
         method = program["components"][name]["initialize"]
         lines.append(f"            self._native_{name}.{method}()")
-    lines += [
-        "            self.native_context.initialized = True",
-        "    @kernel",
-        "    def _taiyi_native_after_shot(self):",
-    ]
-    for name in program["lifecycle"]["after_shot"]:
-        lines.append(
-            f"        self._native_{name}.{program['components'][name]['after_shot']}()"
-        )
-    if not program["lifecycle"]["after_shot"]:
-        lines.append("        pass")
+    lines.append("            self.native_context.initialized = True")
+    if program["lifecycle"]["after_shot"]:
+        lines += ["    @kernel", "    def _taiyi_native_after_shot(self):"]
+        for name in program["lifecycle"]["after_shot"]:
+            method = program["components"][name]["after_shot"]
+            lines.append(f"        self._native_{name}.{method}()")
     lines += [
         "    @kernel",
         "    def finalize_native_session(self):",

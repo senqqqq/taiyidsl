@@ -38,7 +38,7 @@ For hybrid control, ARTIQ handles its native subplan and triggers the declared S
 | Generated host program with `result_adapter` | Call before-shot, after-shot and finish hooks. The adapter owns the transfer of observed data. |
 | `StreamingRunner` with `RunStore` | Load chunks, preserve native lifecycle, journal attempts and commit associated observations. |
 
-Native code discovery pins local sources without importing the kernel in the DSL environment. Components run in the supported prefix/timed/control/suffix positions. A session initializes and finalizes `NativeProgram` once, with per-shot `after_shot`. Legacy `NativeKernelPackage.finalize_method` runs per shot. Confirm the returned cursor against each duration contract. See [native integration](native_artiq_integration.md).
+Native code discovery pins local sources without importing the kernel in the DSL environment. Components run in the supported prefix/timed/control/suffix/tail positions. A session initializes and finalizes `NativeProgram` once, with per-shot `after_shot`. Legacy `NativeKernelPackage.finalize_method` runs per shot. Confirm the returned cursor against each duration contract. See [native integration](native_artiq_integration.md).
 
 Result indices preserve acquisition handles and point/shot identity. Compare joint probabilities only among observations from the same shot. Separate hardware completion, successful data retrieval and durable commit. Keep measured data, synthetic results, program predictions and calibration proposals distinguishable. See [results and imaging](results_and_imaging.md).
 

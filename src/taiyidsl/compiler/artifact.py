@@ -13,6 +13,7 @@ from ..config.hardware import DeviceSetup, SignalMap
 from ..dsl._serialization import json_value
 from ..host_plan import execution_order
 from ..ir import CompiledPoint, CompileError, acquisition_targets
+from ..native.declarations import NATIVE_PHASES
 from ..sample_assets import pack_program_assets, point_programs
 
 
@@ -280,12 +281,13 @@ def assemble_artifact(
         metadata["native_artiq"] = {
             key: value
             for key, value in native_contract.items()
-            if key not in {"prefix", "timed", "suffix"}
+            if key not in NATIVE_PHASES
         }
         metadata["native_artiq"]["points"] = native_points
         metadata["native_artiq"]["time_reference"] = "control_epoch_after_native_prefix"
         metadata["native_artiq"]["shot_duration"] = (
             "runtime_prefix_plus_control_and_suffix"
+            + ("_plus_runtime_tail" if native_contract["tail"] else "")
         )
     parameters = json_value(experiment.parameters.to_dict())
     if experiment._cameras:

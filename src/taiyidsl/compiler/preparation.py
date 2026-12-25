@@ -12,7 +12,7 @@ from ..config.hardware import DeviceSetup, SignalMap
 from ..dsl.pulses import SampledPulse
 from ..dsl.values import SweepParameter, sweep_parameter_group
 from ..ir import CompileError
-from ..native.declarations import split_native_body
+from ..native.declarations import NATIVE_PHASES, split_native_body
 from .chunking import build_execution_plan
 from .host_calls import extract_host_calls
 from .shared_fields import validate_shared_fields
@@ -135,7 +135,7 @@ def prepare_compilation(
                 native["stages"][
                     node.params["method"].removeprefix("_taiyi_stage_")
                 ].get("camera_frames")
-                for phase in ("prefix", "timed", "suffix")
+                for phase in NATIVE_PHASES
                 for node in native_contract[phase]
             )
             annotated |= any(

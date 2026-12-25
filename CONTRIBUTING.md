@@ -214,6 +214,10 @@ parameter copies; a QubitStore is optional for versioned persistence.
 
 Tutorial compatibility means preserving the experiment, scan, timing, phase,
 and teaching structure, not freezing every import or historical call spelling.
+Keep interactive lab copies in `lab_notebooks/` rather than overwriting the
+published tutorials. Only notebooks in that directory are exempt from Ruff;
+its [usage notes](lab_notebooks/README.md) cover outputs and hardware access.
+
 Use the recommended public APIs and update the notebook generator together
 with its output. Explain meaningful API migrations. Keep the experimental
 sequence visible instead of hiding it in large helpers. Existing source

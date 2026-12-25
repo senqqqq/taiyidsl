@@ -46,6 +46,7 @@ extend-exclude = [
     ".toolchains",
     ".test-tmp*",
     ".pytest-tmp*",
+    "lab_notebooks/**/*.ipynb",
     "output",
     "dist",
 ]

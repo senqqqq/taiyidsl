@@ -110,8 +110,10 @@ class SpectrumCard:
         if self.clock_policy == EXTERNAL_REFERENCE:
             if self.reference_clock_hz is None:
                 object.__setattr__(self, "reference_clock_hz", 125_000_000)
-            elif self.reference_clock_hz != 125_000_000:
-                raise ValueError("The reference clock contract requires 125 MHz")
+            elif self.mode == "dds" and self.reference_clock_hz != 125_000_000:
+                raise ValueError("DDS requires a 125 MHz reference clock")
+            elif self.reference_clock_hz not in (10_000_000, 125_000_000):
+                raise ValueError("AWG reference clock must be 10 or 125 MHz")
         elif self.clock_policy == INTERNAL_PLL_BENCH:
             if self.mode != "awg" or self.reference_clock_hz is not None:
                 raise ValueError(

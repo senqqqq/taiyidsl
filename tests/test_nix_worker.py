@@ -57,7 +57,13 @@ def test_real_sdk_import_from_jupyter_environment(tmp_path, monkeypatch):
 
 
 def build(
-    launcher, calibrated, *, bench=False, phase_reference="sequence", output_basis=None
+    launcher,
+    calibrated,
+    *,
+    bench=False,
+    phase_reference="sequence",
+    output_basis=None,
+    reference_clock_hz=None,
 ):
     db = {
         "core": {
@@ -76,6 +82,8 @@ def build(
     group = {"cards": ["A"], "trigger": "ttl20"}
     if output_basis is not None:
         group["output_basis"] = output_basis
+    if reference_clock_hz is not None:
+        spec["A"]["reference_clock_hz"] = reference_clock_hz
     if bench:
         spec["A"]["clock_policy"] = "internal_pll_bench"
     descriptor = {

@@ -89,7 +89,7 @@ def _classify(path, identity, masks, exposure):
     return classified
 
 
-def _archive(folder, fixed, masks, labels, expected):
+def _archive(folder, fixed, masks, labels, expected, clear_first):
     receipt_path = folder / "execution_receipt.json"
     receipt = _json(receipt_path)
     capture = receipt["camera_receipt"]
@@ -117,7 +117,14 @@ def _archive(folder, fixed, masks, labels, expected):
     attempts = defaultdict(set)
     coords = {}
     sequences, paths = set(), set()
-    for line in index.read_text("utf-8").splitlines():
+    shots = receipt["completed_shots"]
+    if clear_first and (
+        capture["received_frames"],
+        capture["clear_frames"],
+        capture["saved_images"],
+    ) != (3 * len(shots), len(shots), 2 * len(shots)):
+        raise ValueError("Expected clear, pre and post for every completed shot")
+    for line_no, line in enumerate(index.read_text("utf-8").splitlines()):
         entry = json.loads(line)
         planned, seq = entry["planned"], entry["sequence"]
         p, s, a, label = (planned[k] for k in ("point", "shot", "attempt", "label"))
@@ -126,12 +133,31 @@ def _archive(folder, fixed, masks, labels, expected):
             for v, low in ((p, 0), (s, 0), (a, 1), (seq, 1))
         ):
             raise ValueError(f"Invalid point/shot/attempt/sequence in {index}")
+        if clear_first:
+            # Keep the original sequence and slot for TIFF identity checks.
+            ordinal, slot = divmod(line_no, 3)
+            if (
+                ordinal >= len(shots)
+                or (p, s) != (shots[ordinal]["point"], shots[ordinal]["shot"])
+                or seq != line_no + 1
+                or entry["observed"]["received_index"] != seq
+                or planned["slot"] != slot
+            ):
+                raise ValueError(f"Unexpected frame order at {index}:{line_no + 1}")
+            if slot == 0:
+                if (label, planned["kind"]) != ("clear", "clear"):
+                    raise ValueError(f"Missing clear for point {p}, shot {s}")
+                clear_identity = (a, planned["coordinates"])
+                sequences.add(seq)
+                continue
+            if (a, planned["coordinates"]) != clear_identity:
+                raise ValueError(f"Frame does not match clear for point {p}, shot {s}")
         filename = entry["raw_candidate"]
         pair = groups[p, s, a]
         if (
             planned["kind"] != "image"
             or label not in labels
-            or planned["slot"] != labels.index(label)
+            or planned["slot"] != labels.index(label) + int(clear_first)
             or label in pair
             or seq in sequences
             or filename in paths
@@ -158,12 +184,13 @@ def _archive(folder, fixed, masks, labels, expected):
             )
         }
         pair[label] = (raw / filename, dict(identity, run_id=run_id, sequence=seq))
-    if sequences != set(range(1, manifest["saved_images"] + 1)):
+    expected_count = manifest["saved_images"] + (len(shots) if clear_first else 0)
+    if sequences != set(range(1, expected_count + 1)):
         raise ValueError(
             f"Frame index sequence/count differs from camera archive: {index}"
         )
     accepted = {}
-    for shot in receipt["completed_shots"]:
+    for shot in shots:
         key = (shot["point"], shot["shot"])
         choices = attempts.get(key, set())
         selected = shot.get("attempt")
@@ -711,12 +738,15 @@ def analyze_run(
     axes=None,
     pre="pre",
     post="post",
+    clear_first=False,
     expected_experiment=None,
     bright_is_return=True,
     output=None,
 ):
     """Reduce raw TIFFs from a completed run and save counts, a plot and fit.json.
 
+    Set clear_first=True for ordered Probe2 ledgers with one discarded clear
+    and two saved images per shot. No TIFF is expected for the clear trigger.
     The signal and background rectangles in each site calibration use native
     TIFF (x0,y0,x1,y1) pixels with exclusive stops. All signal regions are
     excluded from local median backgrounds. The threshold is a background-
@@ -757,7 +787,7 @@ def analyze_run(
     seen = set()
     for folder, fixed in runs:
         records, source = _archive(
-            folder, fixed, masks, (pre, post), expected_experiment
+            folder, fixed, masks, (pre, post), expected_experiment, clear_first
         )
         if source["run_id"] in seen:
             raise ValueError(f"Repeated run_id: {source['run_id']}")
@@ -775,6 +805,7 @@ def analyze_run(
         kind=kind,
         axes=list(axes),
         frame_labels=[pre, post],
+        clear_first=clear_first,
         sites=sites,
         sources=sources,
         bright_is_return=bright_is_return,

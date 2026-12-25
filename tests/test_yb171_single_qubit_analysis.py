@@ -280,3 +280,38 @@ def test_unresolved_fits_and_site_resonances():
     )
     assert r["status"] == "unresolved" and "parameters" not in r
     analysis.plt.close(figs)
+
+
+def test_probe2_clear_preserves_tiff_identity_and_is_not_a_dark_site(tmp_path):
+    folder = make_archive(tmp_path)
+    ledger = folder / "frames.jsonl"
+    entries = [json.loads(line) for line in ledger.read_text().splitlines()]
+    # Keep a single accepted attempt. Its images retain slots 1/2 and sequences 2/3.
+    images = sorted(entries, key=lambda row: row["sequence"])[2:4]
+    clear = dict(images[0]["planned"], label="clear", kind="clear", slot=0)
+    rows = [dict(sequence=1, observed={"received_index": 1}, planned=clear)]
+    for slot, row in enumerate(images, 1):
+        seq = slot + 1
+        row["planned"]["slot"] = slot
+        row.update(sequence=seq, observed={"received_index": seq})
+        path = folder / row["raw_candidate"]
+        with Image.open(path) as im:
+            meta = json.loads(im.tag_v2[270])
+            meta["camera_sequence"].update(slot=slot, sequence=seq)
+            pixels = im.copy()
+        pixels.save(path, tiffinfo={270: json.dumps(meta)})
+        rows.append(row)
+    ledger.write_text("\n".join(map(json.dumps, rows)))
+    receipt_path = folder / "execution_receipt.json"
+    receipt = json.loads(receipt_path.read_bytes())
+    receipt["completed_shots"] = receipt["completed_shots"][:1]
+    manifest = receipt["camera_receipt"]
+    manifest.update(received_frames=3, saved_images=2, clear_frames=1)
+    (folder / "manifest.json").write_text(json.dumps(manifest))
+    receipt_path.write_text(json.dumps(receipt))
+    result = analysis.analyze_run(folder, SITES, kind="spectroscopy", clear_first=True)
+    assert result["points"].p_bright.tolist() == [0.5]
+    clear["attempt"] = 1
+    ledger.write_text("\n".join(map(json.dumps, rows)))
+    with pytest.raises(ValueError, match="match clear"):
+        analysis.analyze_run(folder, SITES, kind="spectroscopy", clear_first=True)

@@ -3,14 +3,17 @@
 from __future__ import annotations
 
 import copy
-import json
 import tempfile
 import threading
+from functools import partial
 from pathlib import Path
 
+from ..._artifact_io import atomic_json
 from ...backends.artiq_spectrum.validation_awg import validate_program
 from ...backends.spectrum.dds import validate_square_program
+from ...host_calls import HostCallSchedule, bound_calls
 from .._cleanup import run_cleanup
+from ..progress import RunProgress
 from .awg import SpectrumRuntimeError
 from .standalone_card import StandaloneSpcmCard
 
@@ -33,6 +36,7 @@ class StandaloneSpectrumSession:
             self._config.card.serial_number, address=address, sdk=sdk
         )
         self._lock = threading.RLock()
+        self._run_lock = threading.Lock()
         self._closed = False
         self._run_index = 0
         self.observed = None
@@ -105,13 +109,36 @@ class StandaloneSpectrumSession:
             programs.append(program)
         return programs
 
-    def run(self, compiled):
+    def run(self, compiled, *, progress="auto"):
+        """Run the card sequence and report completion after each confirmed shot."""
+        if not self._run_lock.acquire(blocking=False):
+            raise SpectrumRuntimeError("This session already has an active run")
+        try:
+            tracker = RunProgress(
+                compiled,
+                progress,
+                execution_mode="hardware" if self._hardware else "injected_sdk",
+            )
+            try:
+                return self._run(compiled, tracker)
+            except BaseException as exc:
+                run_cleanup(
+                    [("display failed run", partial(tracker.fail, exc))],
+                    primary_error=exc,
+                )
+                raise
+        finally:
+            self._run_lock.release()
+
+    def _run(self, compiled, tracker):
         with self._lock:
             if self._closed or self.observed is None:
                 raise SpectrumRuntimeError(
                     "The standalone Spectrum session is not connected"
                 )
+            tracker.stage("preflight")
             digest = compiled.sha256
+            invoke = bound_calls(compiled)
             try:
                 observed = self._adapter.inspect(self._config.contract)
             except BaseException as exc:
@@ -138,11 +165,20 @@ class StandaloneSpectrumSession:
             awg = self._config.card.mode == "awg"
             resident = None
             receipt["status"] = "running"
-            receipt_path.write_text(json.dumps(receipt, indent=2), encoding="utf-8")
+            atomic_json(receipt_path, receipt)
             try:
+                if invoke:
+                    boundary = HostCallSchedule(
+                        compiled.host_execution_plan,
+                        [p.axis_indices for p in compiled.points],
+                    ).dispatch(partial(tracker.call, invoke=invoke))
+                    boundary()
                 for point, shot in compiled.execution_order():
+                    if invoke:
+                        boundary(point, shot)
                     program = programs[point]
                     if not awg or program != resident:
+                        tracker.stage("uploading", point, shot)
                         self._adapter.prepare_shot(self._config.contract, program)
                         resident = program if awg else None
                     samples = (
@@ -151,28 +187,43 @@ class StandaloneSpectrumSession:
                         else program["duration_samples"]
                     )
                     timeout = 5.0 + samples / self._config.card.sample_rate_hz
-                    self._adapter.play_shot(program, timeout)
+                    self._adapter.play_shot(
+                        program,
+                        timeout,
+                        on_stage=partial(tracker.stage, point=point, shot=shot),
+                    )
                     receipt["completed_shots"].append({"point": point, "shot": shot})
+                    tracker.completed(point, shot)
             except BaseException as exc:
                 # An interrupted shot may already have generated RF.
                 receipt.update(
-                    status="failed", error=str(exc), execution_state="unknown"
+                    status="failed",
+                    error=str(exc),
+                    execution_state="unknown",
+                    timing=tracker.timing(),
                 )
+                if notes := getattr(exc, "__notes__", None):
+                    receipt["error_notes"] = list(notes)
                 run_cleanup(
                     [
                         ("Spectrum session", self.close),
                         (
                             "partial shot receipt",
-                            lambda: receipt_path.write_text(
-                                json.dumps(receipt, indent=2), encoding="utf-8"
-                            ),
+                            partial(atomic_json, receipt_path, receipt),
                         ),
                     ],
                     primary_error=exc,
                 )
                 raise
-            receipt.update(status="completed", hardware_executed=self._hardware)
-            receipt_path.write_text(json.dumps(receipt, indent=2), encoding="utf-8")
+            tracker.stage("finishing")
+            receipt.update(
+                status="completed",
+                hardware_executed=self._hardware,
+                timing=tracker.timing(),
+            )
+            tracker.validate_receipt(receipt)
+            atomic_json(receipt_path, receipt)
+            tracker.finish(receipt)
             return receipt
 
     def close(self):

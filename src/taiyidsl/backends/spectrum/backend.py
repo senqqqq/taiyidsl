@@ -112,6 +112,7 @@ class _ShotScheduler(SpectrumPlaybackScheduler):
 
 
 class SpectrumBackend(Backend):
+    supports_host_calls = True
     name = "spectrum"
     version = "3"
     target = "Single software-started M4i.6631-x8, AWG sequence or DDS20"

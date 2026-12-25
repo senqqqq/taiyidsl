@@ -186,22 +186,29 @@ class StandaloneSpcmCard(SpcmAdapter):
             raise SpectrumRuntimeError("DDS command queue underrun/overrun")
         return value
 
-    def play_shot(self, program, timeout_s):
+    def play_shot(self, program, timeout_s, *, on_stage=lambda _stage: None):
         card, sdk = self._card, self._sdk
-        if self._contract["mode"] == "awg":
+        awg = self._contract["mode"] == "awg"
+        on_stage("arming")
+        if awg:
             self.arm()
+            on_stage("waiting_ready")
             _wait_for(self.ready, 5.0, "AWG failed to arm")
-            card.cmd(sdk.M2CMD_CARD_FORCETRIGGER)
+        else:
+            card.start(sdk.M2CMD_CARD_ENABLETRIGGER)
+            on_stage("waiting_ready")
+            _wait_for(
+                lambda: self._dds_status() & sdk.SPCM_DDS_STAT_WAITING_FOR_TRG,
+                5.0,
+                "DDS failed to arm the first frame",
+            )
+            expected = self._dds.trg_count() + program["execution_count"]
+        on_stage("executing")
+        card.cmd(sdk.M2CMD_CARD_FORCETRIGGER)
+        on_stage("waiting_complete")
+        if awg:
             self.wait_complete(timeout_s)
             return
-        card.start(sdk.M2CMD_CARD_ENABLETRIGGER)
-        _wait_for(
-            lambda: self._dds_status() & sdk.SPCM_DDS_STAT_WAITING_FOR_TRG,
-            5.0,
-            "DDS failed to arm the first frame",
-        )
-        expected = self._dds.trg_count() + program["execution_count"]
-        card.cmd(sdk.M2CMD_CARD_FORCETRIGGER)
 
         def terminal_frame_committed():
             self._dds_status()

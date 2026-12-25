@@ -10,6 +10,7 @@ from types import SimpleNamespace
 
 import pytest
 
+from examples.host_call_demo import demo_lab
 from taiyidsl import DeviceSetup, Experiment, LabConfig, Qubit, acquire, trig, us
 from taiyidsl.runtime import session as session_module
 from taiyidsl.runtime.session import HardwareSession
@@ -38,7 +39,7 @@ def session():
 
 @pytest.mark.parametrize("has_acquisition", [False, True])
 def test_session_run_checks_real_compiled_acquisitions_before_export(
-    tmp_path, has_acquisition
+    tmp_path, monkeypatch, has_acquisition
 ):
     """Exercise the public artifact contract without opening a hardware worker."""
     device_db = {
@@ -67,6 +68,23 @@ def test_session_run_checks_real_compiled_acquisitions_before_export(
     outgoing = io.StringIO()
     current._process = SimpleNamespace(poll=lambda: None, stdin=outgoing)
     receipt = {"source": "fake transport", "completed_shots": [{"point": 0, "shot": 0}]}
+    if not has_acquisition:
+        monkeypatch.setattr(
+            session_module,
+            "uuid",
+            SimpleNamespace(uuid4=lambda: SimpleNamespace(hex="fixture")),
+        )
+        current._messages.put(
+            json.dumps(
+                {
+                    "event": "progress",
+                    "stage": "shot_completed",
+                    "run_id": "run_fixture",
+                    "point": 0,
+                    "shot": 0,
+                }
+            )
+        )
     current._messages.put(json.dumps({"ok": True, "result": receipt}))
 
     if has_acquisition:
@@ -76,13 +94,65 @@ def test_session_run_checks_real_compiled_acquisitions_before_export(
         assert list(tmp_path.iterdir()) == []
         assert current._messages.qsize() == 1
     else:
-        assert current.run(compiled) == receipt
+        result = current.run(compiled)
+        assert result["source"] == receipt["source"]
+        assert result["completed_shots"] == receipt["completed_shots"]
+        assert "timing" in result
         request = json.loads(outgoing.getvalue())
         assert request["command"] == "run"
         exported = Path(request["directory"])
         assert exported.parent == tmp_path
         assert (exported / "experiment.py").is_file()
-        assert json.loads((exported / "execution_receipt.json").read_text()) == receipt
+        assert json.loads((exported / "execution_receipt.json").read_text()) == result
+
+
+@pytest.mark.parametrize(
+    ("problem", "reason"),
+    [
+        ("disconnected", "execution state is unknown"),
+        ("different_run", "Unexpected worker progress event"),
+        ("duplicate_shot", "outside the compiled order"),
+    ],
+)
+def test_lost_worker_keeps_confirmed_progress_without_callbacks(
+    tmp_path, monkeypatch, problem, reason
+):
+    monkeypatch.chdir(tmp_path)
+    lab = demo_lab()
+    q = Qubit("q0")
+    exp = Experiment("lost_worker", [q])
+    with exp.average(2), exp.realtime():
+        trig(q.readout, width=us)
+    session = HardwareSession(lab)
+    session.directory = tmp_path
+    outgoing = io.StringIO()
+    session._process = SimpleNamespace(poll=lambda: None, stdin=outgoing)
+    monkeypatch.setattr(session, "close", lambda **kw: None)
+
+    def messages():
+        run_id = json.loads(outgoing.getvalue())["run_id"]
+        event = {"run_id": run_id, "event": "progress", "point": 0, "shot": 0}
+        yield {**event, "stage": "executing"}
+        yield {**event, "stage": "shot_completed"}
+        yield {**event, "shot": 1, "stage": "executing"}
+        if problem == "disconnected":
+            raise RuntimeError("ARTIQ worker exited; execution state is unknown")
+        if problem == "different_run":
+            yield {**event, "run_id": "other", "shot": 1, "stage": "shot_completed"}
+        yield {**event, "stage": "shot_completed"}
+
+    replies = messages()
+    monkeypatch.setattr(session, "_read_message", lambda timeout: next(replies))
+    snapshots = []
+    with pytest.raises(RuntimeError, match=reason):
+        session.run(lab.compile(exp), progress=snapshots.append)
+    (file,) = tmp_path.glob("run_*/execution_receipt.json")
+    receipt = json.loads(file.read_text(encoding="utf-8"))
+    assert receipt["execution_state"] == "unknown"
+    assert receipt["completed_shots"] == [{"point": 0, "shot": 0}]
+    assert receipt["timing"]["completed_shots"] == 1
+    assert snapshots[-1]["completed_shots"] == 1
+    assert snapshots[-1]["status"] == receipt["status"] == "failed"
 
 
 def test_worker_close_attempts_all_owned_resources_and_is_idempotent(tmp_path):

@@ -34,7 +34,7 @@ For hybrid control, ARTIQ handles its native subplan and triggers the declared S
 | Entry | Responsibility |
 | --- | --- |
 | `lab.compile`, export and report | Offline planning, source generation, verification and inspection. |
-| `lab.connect()` / `HardwareSession` | Explicit session, resource ownership, program execution and receipts. This runner rejects acquisition requests requiring a detector adapter. |
+| `lab.connect()` / `HardwareSession` | Executes ARTIQ and hybrid programs. A bound [camera service](camera_acquisition_zh.md) returns a separate archival receipt for declared imaging events. |
 | Generated host program with `result_adapter` | Call before-shot, after-shot and finish hooks. The adapter owns the transfer of observed data. |
 | `StreamingRunner` with `RunStore` | Load chunks, preserve native lifecycle, journal attempts and commit associated observations. |
 

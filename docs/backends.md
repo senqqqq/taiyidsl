@@ -142,7 +142,7 @@ play("optics.pump_556", ...)
 
 The shared scheduler expands a `Protocol` into trigger steps with offsets and durations. ARTIQ requires those steps to bind to TTL outputs. `measure` records acquisition intent. The lab handles detector loading, arming, transfer and result association through `result_adapter.before_shot`, `after_shot` and `finish` where supported.
 
-`lab.connect()` creates a hardware session. `SpectrumRunner` executes configured cards. `StreamingRunner` and `RunStore` manage chunks and durable commits. Instruments must be explicitly configured. `HardwareSession` currently rejects compiled DSL acquisitions because it has no detector adapter. For result-adapter contracts on export and persistent execution see [Readout adapters](readout_adapters.md). Record ARTIQ mock equivalence, real offline compilation and measured hardware timing separately.
+`lab.connect()` creates a hardware session. `SpectrumRunner` executes configured cards. `StreamingRunner` and `RunStore` manage chunks and durable commits. Instruments must be explicitly configured. Ordinary ARTIQ and hybrid sessions bind a declared camera with `session.run(compiled, cameras={"science": client})`. Generic detector observations use the result-adapter contracts on exported programs and persistent execution. Record ARTIQ mock equivalence, real offline compilation and measured hardware timing separately. See [Camera acquisition](camera_acquisition_zh.md) and [Readout adapters](readout_adapters.md).
 
 ## Port an experiment to a new target
 

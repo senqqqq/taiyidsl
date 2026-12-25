@@ -13,6 +13,7 @@ _SOURCE_FILES = {
     contextlib.__file__,
     str(Path(__file__).with_name("experiment.py")),
     str(Path(__file__).with_name("instructions.py")),
+    str(Path(__file__).with_name("camera.py")),
 }
 
 

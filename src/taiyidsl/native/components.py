@@ -48,13 +48,17 @@ class NativeModule:
         *,
         root,
         entry,
-        resources,
+        resources=None,
+        name=None,
+        methods=None,
+        shared_resources=(),
         source_overrides=None,
         build_kwargs=None,
         host_prepare=None,
         initialize=None,
         after_shot=None,
         finalize=None,
+        after_shot_frames=(),
     ):
         """Pin ``module:Class`` and its local static dependencies without import.
 
@@ -67,6 +71,11 @@ class NativeModule:
         Hooks keep the NativeModule lifecycle: host_prepare and initialize
         once, after_shot per completed shot, and finalize once per session.
         No hook runs while this factory reads and pins the source files.
+
+        Set ``methods`` to a list of original method names or a mapping of names
+        to timing and frame declarations to call them directly in realtime.
+        Omitting ``resources`` infers literal device bindings from build.
+        Each participant names intentionally shared devices in ``shared_resources``.
         """
         from .sources import package_sources
 
@@ -76,11 +85,15 @@ class NativeModule:
             class_name=class_name,
             sources=package_sources(root, module, class_name, source_overrides),
             resources=resources,
+            name=name,
+            methods=methods,
+            shared_resources=shared_resources,
             build_kwargs=build_kwargs,
             host_prepare=host_prepare,
             initialize=initialize,
             after_shot=after_shot,
             finalize=finalize,
+            after_shot_frames=after_shot_frames,
         )
 
     def __init__(
@@ -89,12 +102,16 @@ class NativeModule:
         module,
         class_name,
         sources,
-        resources,
+        resources=None,
+        name=None,
+        methods=None,
+        shared_resources=(),
         build_kwargs=None,
         host_prepare=None,
         initialize=None,
         after_shot=None,
         finalize=None,
+        after_shot_frames=(),
     ):
         declaration = NativeKernelPackage(
             module=module, class_name=class_name, sources=sources, resources=resources
@@ -103,8 +120,8 @@ class NativeModule:
             if method is not None:
                 _identifier(method, "native lifecycle method")
         arguments = {} if build_kwargs is None else dict(build_kwargs)
-        for name in arguments:
-            _identifier(name, "native build argument")
+        for argument in arguments:
+            _identifier(argument, "native build argument")
         declaration.update(
             build_kwargs={k: _host_argument(v) for k, v in arguments.items()},
             host_prepare=host_prepare,
@@ -113,6 +130,24 @@ class NativeModule:
             finalize=finalize,
         )
         self._descriptor = declaration
+        if after_shot_frames:
+            if after_shot is None:
+                raise ValueError(
+                    "after_shot_frames requires a native after_shot method"
+                )
+            declaration["after_shot_frames"] = copy.deepcopy(list(after_shot_frames))
+        from .direct import direct_methods
+
+        component_name = module.rsplit(".", 1)[-1] if name is None else name
+        self._calls = direct_methods(
+            declaration, component_name, methods, shared_resources
+        )
+
+    def __getattr__(self, name):
+        calls = self.__dict__.get("_calls", {})
+        if name in calls:
+            return calls[name]
+        raise AttributeError(name)
 
     def to_dict(self):
         return copy.deepcopy(self._descriptor)
@@ -128,6 +163,7 @@ class NativeStage:
     duration: object = None
     phase_sensitive: bool = False
     end_boundary: str | None = None
+    camera_frames: tuple = ()
 
     def __post_init__(self):
         _identifier(self.component, "native component")
@@ -215,8 +251,37 @@ class NativeProgram:
     ):
         if not isinstance(modules, Mapping) or not modules:
             raise ValueError("NativeProgram requires named native modules")
-        components, sources = {}, {}
+        components = {}
         for name, module in modules.items():
+            if not isinstance(module, NativeModule):
+                raise TypeError("NativeProgram modules must be NativeModule objects")
+            components[name] = module.to_dict()
+        self._descriptor, signatures = self._assemble(
+            components,
+            stages,
+            shared_resources,
+            initialize,
+            after_shot,
+            finalize,
+            host_prepare,
+        )
+        self._calls = {
+            name: _ProgramCall(self.to_dict(), name, stage, signatures[name])
+            for name, stage in stages.items()
+        }
+
+    @staticmethod
+    def _assemble(
+        components,
+        stages,
+        shared_resources=None,
+        initialize=None,
+        after_shot=None,
+        finalize=None,
+        host_prepare=None,
+    ):
+        sources = {}
+        for name, component in components.items():
             _identifier(name, "native component name")
             if name in {
                 "core",
@@ -228,10 +293,6 @@ class NativeProgram:
                 "finalization_started",
             } or name.startswith("_"):
                 raise ValueError(f"Native component name {name!r} is reserved")
-            if not isinstance(module, NativeModule):
-                raise TypeError("NativeProgram modules must be NativeModule objects")
-            component = module.to_dict()
-            components[name] = component
             for source in component["sources"]:
                 old = sources.get(source["module"])
                 if old is not None and old != source:
@@ -283,7 +344,7 @@ class NativeProgram:
         stage_descriptors, signatures = {}, {}
         for name, stage in stages.items():
             _identifier(name, "native stage name")
-            if name.startswith("_") or hasattr(type(self), name):
+            if name.startswith("_") or hasattr(NativeProgram, name):
                 raise ValueError(f"Native stage name {name!r} is reserved")
             if not isinstance(stage, NativeStage) or stage.component not in components:
                 raise ValueError("A native stage must select a declared component")
@@ -294,8 +355,12 @@ class NativeProgram:
                 "timing": stage.timing,
                 "arguments": list(signatures[name].parameters),
             }
+            if stage.camera_frames:
+                stage_descriptors[name]["camera_frames"] = copy.deepcopy(
+                    list(stage.camera_frames)
+                )
         first = next(iter(components.values()))
-        self._descriptor = {
+        descriptor = {
             "kind": "native_program",
             "schema_version": 2,
             "module": first["module"],
@@ -312,10 +377,7 @@ class NativeProgram:
             "session_finalize_method": "finalize_native_session",
             "phase_reference": "control_epoch",
         }
-        self._calls = {
-            name: _ProgramCall(self.to_dict(), name, stage, signatures[name])
-            for name, stage in stages.items()
-        }
+        return descriptor, signatures
 
     def __getattr__(self, name):
         calls = self.__dict__.get("_calls", {})

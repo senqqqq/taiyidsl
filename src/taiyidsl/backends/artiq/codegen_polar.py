@@ -10,7 +10,7 @@ from taiyidsl.backends.artiq.polar_contracts import _KINDS, _parameters, _signed
 from taiyidsl.backends.artiq.submission import (
     validate_submission_plan,
 )
-from taiyidsl.compiler.chunking import host_loop_lines
+from taiyidsl.compiler.chunking import host_call_binding_lines, host_loop_lines
 from taiyidsl.execution import device_execution_plan
 from taiyidsl.host_plan import execution_plan_for
 
@@ -297,6 +297,7 @@ def generate_polar(compiled, mode):
             "        self.core.wait_until_mu(now_mu())",
             "",
         ]
+    host_plan = execution_plan_for(compiled)
     lines += _target_lines(compiled, devices, attrs, execution)
     lines += [
         "",
@@ -309,13 +310,15 @@ def generate_polar(compiled, mode):
         "        self.result_adapter.after_shot(point, shot)",
         "",
         "    def run(self):",
+        *host_call_binding_lines(host_plan),
         "        if self.result_adapter is None:",
         "            raise RuntimeError('A configured result_adapter is required')",
         "        self._validate_target()",
+        *(["        self._taiyi_host_call()"] if host_plan.get("calls") else []),
         "        self.initialize_devices()",
         "        self._validate_target()",
     ]
-    lines += host_loop_lines(execution_plan_for(compiled))
+    lines += host_loop_lines(host_plan)
     lines += ["        self.result_adapter.finish()", ""]
     source = "\n".join(lines)
     ast.parse(source)

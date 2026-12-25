@@ -1,5 +1,9 @@
 # Compose native ARTIQ components
 
+The [qCMOS example](../examples/artiq_spectrum/native_camera_scan_simple.py) declares `imaging` on the host. Calling `imaging.take_image()` inside `realtime()` records a call to the [native kernel](../examples/artiq_spectrum/native/imaging.py), which pulses `ttl_Orca_Cam` once. The default example exports just this pulse; `--scan` places one pulse on either side of an RF gate. The separate [synthetic component declarations](../examples/artiq_spectrum/native_stages/declarations.py) illustrate lifecycle hooks and shared resources. See the [maintenance guide](camera_acquisition_zh.md) for the distinction between a native pulse and its frame declaration.
+
+Use `methods=["prepare_MOT"]` to expose a method. The component name defaults to its source module's last path segment. Set `name` to select a different instance name, including when two components come from the same source module. Direct calls collect the components in order of first use for lifecycle hooks. Declare a `duration` for a method used after the control body. An explicit `timing="timed"` selects the exact-duration prelude before control. For custom hook ordering or a stage that emits several labelled frames, use the explicit composition API below.
+
 A `NativeModule` declares an existing ARTIQ class. A `NativeStage` names a callable method and its timing boundary. A `NativeProgram` composes independent MOT, cooling, state-preparation and readout objects. Each component has its own `HasEnvironment` instance. The four fixture classes in the example demonstrate TTL timing. Real preparation and detector implementations live in the laboratory's package.
 
 ```powershell

@@ -110,6 +110,7 @@ class Backend(ABC):
     target: str
     phase_policy: str
     capabilities: BackendCapabilities
+    supports_host_calls = False
 
     def describe(self):
         return {

@@ -279,3 +279,42 @@ def test_dynamic_wiring_requires_explicit_resource_list(tmp_path):
     with exp.average(1), exp.realtime():
         mot.prepare_MOT()
         assert exp._stack[-1].children[-1].params["package"]["name"] == "mot"
+
+
+def test_probe2_reuses_settings_but_binds_frames_per_experiment():
+    from examples.tweezer_native.sources.artiq_master.tweezer_dsl.native import (
+        Settings,
+        create_atoms,
+    )
+
+    cfg = Settings()
+    atoms = create_atoms(cfg)
+    cfg.imaging["duration"] = 0.08
+    assert atoms.parameters["imaging"]["duration"] == 0.05
+    lab = LabConfig.load(HERE / "lab_simulated.json")
+    profile = {"exposure_control": "trigger_width", "trigger_polarity": "positive"}
+    for camera, clear in [("science", True), ("other", False)]:
+        q = Qubit("q")
+        exp = Experiment("probe2", [q], parameters=atoms.parameters)
+        exp.camera(camera, profile=profile)
+        with exp.average(1), exp.realtime():
+            atoms.image("pre", clear_first=clear)
+            with exp.triggered_sequence(group="qubit_awg"):
+                play(q.rf, Square(us, amplitude=0.2, frequency=30_000))
+            atoms.image("post")
+        c = lab.compile(exp)
+        frames = c.camera_plan(camera)["points"][0]["frames"]
+        expected = [("pre", "prefix"), ("post", "tail")]
+        if clear:
+            expected.insert(0, ("clear", "prefix"))
+        assert [(f["label"], f["stage"]) for f in frames] == expected
+        assert all(f["camera"] == camera for f in frames)
+        assert frames[-1]["width_s"] == 0.051006368
+        assert [
+            a["component_method"]
+            for a in c.metadata["native_artiq"]["points"][0]["tail"]
+        ] == ["image"]
+    exp = Experiment("missing_camera", [])
+    with exp.average(1), exp.realtime():
+        with pytest.raises(ValueError, match="exp.camera"):
+            atoms.image("missing")

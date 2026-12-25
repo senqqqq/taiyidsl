@@ -300,7 +300,7 @@
         found.set(key, {key, group: view.group, card: view.card, channel});
       }
     }
-    for (const point of points) for (const event of point.virtual_z || []) {
+    for (const point of points) for (const event of frameEvents(point)) {
       for (const output of event.channels || []) {
         const key = JSON.stringify([output.group, output.card, output.channel]);
         if (!found.has(key)) found.set(key, {...output, key});
@@ -419,6 +419,42 @@
     };
   }
 
+  // Keep one shared x axis. Each row gets its own AWG, DDS and frame axes,
+  // with matching vertical scales so different amplitudes stay comparable.
+  function rowAxis(row, axis = "y") {
+    const number = row * 4 + Number(axis.slice(1) || 1);
+    return number === 1 ? "y" : "y" + number;
+  }
+
+  function alignedLayout(rows, units, hasDDS, hasAWG) {
+    const axes = {}, annotations = [];
+    const base = outputAxes(units, hasDDS, hasAWG);
+    const gap = hasDDS ? .14 : .23;
+    rows.forEach(({entry, coordinates, empty}, i) => {
+      const top = 1 - i / rows.length, scale = (1 - gap) / rows.length;
+      const bottom = top - scale;
+      for (const [key, source] of Object.entries(base)) {
+        const id = "y" + key.slice(5), axis = {...source};
+        if (source.overlaying) {
+          axis.overlaying = rowAxis(i, source.overlaying);
+        } else {
+          axis.domain = (source.domain || [0, 1]).map(y => bottom + scale * y);
+          if (i) axis.matches = id;
+          if (!hasDDS) {
+            axis.title = {text: units === "codes" ? "DAC" : units === "voltage" ? "V" : "FS"};
+            axis.nticks = 4;
+          }
+        }
+        axes["yaxis" + rowAxis(i, id).slice(1)] = axis;
+      }
+      const values = escapeHtml(coordinateLabel(coordinates));
+      const label = [`P${entry.point}`, values, `shot ${entry.shot}`, empty && "No output in window"].filter(Boolean);
+      annotations.push({xref: "paper", yref: "paper", x: 0, y: top, xanchor: "left", yanchor: "bottom",
+        text: label.join(" · "), showarrow: false, font: {size: 12, color: "#285355"}});
+    });
+    return {...axes, annotations, height: 140 + Math.max(320, rows.length * (hasDDS ? 345 : 158))};
+  }
+
   const PULSE_COLORS = ["#337bb1", "#d47724", "#7657b5", "#16867a", "#c13b58", "#798d28", "#b35c98", "#805b39", "#009ac7", "#b38f00", "#9b3a35", "#505fb0"];
   const IDLE_COLOR = "#929b9f", OVERLAP_COLOR = "#454b52";
   const channelKey = (view, channel) => JSON.stringify([view.group, view.card, channel]);
@@ -472,6 +508,10 @@
     return PULSE_COLORS[index] || `hsl(${(index * 137.508) % 360}, 62%, 40%)`;
   }
 
+  function coordinateLabel(coordinates) {
+    return Object.entries(coordinates || {}).map(([k, v]) => k + " = " + v).join(" · ");
+  }
+
   function escapeHtml(value) {
     return String(value).replace(/[&<>"']/g, character => ({"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"})[character]);
   }
@@ -480,14 +520,41 @@
     return annotations.map(gate => `Gate ${escapeHtml(gate.native_gate)} · Clifford #${escapeHtml(gate.clifford_index)} · ${gate.recovery ? "RECOVERY" : `random (position ${Number(gate.clifford_position) + 1})`} · step ${Number(gate.implementation_step) + 1}`).join("<br>");
   }
 
+  function phaseDegrees(rad, signed = false) {
+    if (!Number.isFinite(rad)) return "—";
+    let value = Number(((rad * 180 / Math.PI % 360 + 360) % 360).toFixed(7)) % 360;
+    if (signed && value > 180) value = Number((value - 360).toFixed(7));
+    return (signed && value > 0 && value < 180 ? "+" : "") + value + "°";
+  }
+
+  function phaseLines(pulse) {
+    const p = pulse.phase_terms;
+    if (!p) return pulse.envelope?.kind === "sampled" ?
+      ["Sampled waveform · RF phase and jump unavailable"] :
+      ["RF start phase " + phaseDegrees(pulse.phase_rad) + " · Phase jump —"];
+    const lines = [];
+    if (p.nominal_gate && !pulse.gate_annotations?.length) {
+      lines.push("Nominal base gate " + p.nominal_gate + " · Frame " + phaseDegrees(pulse.frame_phase));
+    }
+    lines.push("Gate phase " + phaseDegrees(p.gate_rad) + " · Carrier phase " + phaseDegrees(p.carrier_rad));
+    lines.push("RF start phase " + phaseDegrees(p.rf_start_rad) + " · Phase jump " + phaseDegrees(p.jump_rad, true));
+    if (Number.isFinite(p.previous_rad)) lines.push("Previous at boundary " + phaseDegrees(p.previous_rad));
+    else lines.push("No adjacent RF phase reference");
+    if (Number.isFinite(p.gate_rad)) {
+      const extra = phaseDegrees(p.rf_start_rad - p.carrier_rad - p.gate_rad, true);
+      if (extra !== "0°") lines.push("Additional output phase " + extra);
+    }
+    return lines;
+  }
+
   function pulseDescription(span, view) {
     if (span.kind === "idle") return "Outside declared pulse intervals";
     const details = span.items.map(({pulse, index}) => {
       const start = view.sample0_time_s + pulse.start_sample / view.sample_rate_hz;
       const duration = pulse.duration_samples / view.sample_rate_hz;
-      const phase = ((pulse.phase_rad * 180 / Math.PI) % 360 + 360) % 360;
       const gate = gateDescription(pulse.gate_annotations);
-      return (gate ? gate + "<br>" : "") + `Pulse ${index + 1} · local T0 ${Number((start * 1e6).toPrecision(12))}–${Number(((start + duration) * 1e6).toPrecision(12))} µs · duration ${Number((duration * 1e6).toPrecision(12))} µs · RF phase ${Number(phase.toPrecision(10))}°`;
+      return (gate ? gate + "<br>" : "") + `Pulse ${index + 1} · local T0 ${Number((start * 1e6).toPrecision(12))}–${Number(((start + duration) * 1e6).toPrecision(12))} µs · duration ${Number((duration * 1e6).toPrecision(12))} µs<br>` +
+        phaseLines(pulse).map(escapeHtml).join("<br>");
     });
     return (span.kind === "overlap" ? "Overlapping pulse annotations; showing final DAC<br>" : "") + details.join("<br>");
   }
@@ -502,20 +569,28 @@
     return {visible, indices};
   }
 
-  function virtualZTraces(points, entries, window, inventory) {
+  function frameEvents(point) {
+    const virtual = point?.virtual_z || [], shifts = point?.frame_shifts || [];
+    if (!shifts.length) return virtual;
+    if (!virtual.length) return shifts;
+    return [...virtual, ...shifts].sort((a, b) => a.order - b.order);
+  }
+
+  function frameTraces(points, entries, window, inventory) {
     const byPoint = new Map(points.map(point => [point.index, point]));
     const channels = new Map(inventory.map(item => [item.key, item]));
     const groups = new Map(), traces = new Map();
     const left = Number(window.start_s), right = left + Number(window.duration_s);
-    let count = 0;
+    let count = 0, shiftCount = 0;
     for (const entry of entries) {
       const offset = Number(decimal(fraction(entry.offset_fraction || entry.offset_s || 0)));
-      for (const event of byPoint.get(entry.point)?.virtual_z || []) {
+      for (const event of frameEvents(byPoint.get(entry.point))) {
         const time = event.time_s + offset;
         // Include endpoints so a terminal recovery VZ remains inspectable.
         if (time < left || time > right || time < (entry.start_s ?? -Infinity) || time > (entry.end_s ?? Infinity)) continue;
         if (!(event.channels || []).length) continue;
-        count++;
+        if (event.kind === "shift_phase") shiftCount++;
+        else count++;
         for (const output of event.channels) {
           const key = channelKey(output, output.channel);
           const groupKey = JSON.stringify([entry.ordinal, entry.point, entry.shot, key, event.time_s]);
@@ -528,20 +603,22 @@
     for (const {entry, key, time, events} of groups.values()) {
       if (!traces.has(key)) traces.set(key, {
         type: "scatter", mode: "lines+markers", x: [], y: [], customdata: [],
-        name: `${channels.get(key).name} · virtual Z`, uid: traceUid("virtual-z", key),
+        name: `${channels.get(key).name} · frame`, uid: traceUid("frame", key),
         legendgroup: key, showlegend: false, connectgaps: false, yaxis: "y4",
         line: {color: "#5b6570", width: 1.3, dash: "dot", simplify: false},
         marker: {color: "#5b6570", symbol: "triangle-down", size: []},
-        meta: {kind: "virtual_z"},
+        meta: {kind: shiftCount ? "frame_update" : "virtual_z"},
         hovertemplate: "Time %{x:.9f} µs<br>Execution %{customdata[0]} · point %{customdata[1]} · shot %{customdata[2]}<br>%{customdata[3]}<extra>%{fullData.name}</extra>"
       });
       const trace = traces.get(key);
       const detail = events.map((event, index) => {
         const gate = gateDescription(event.gate_annotations);
         const frame = Number.isFinite(event.frame_before_rad) && Number.isFinite(event.frame_after_rad) ? ` · frame ${degrees(event.frame_before_rad)}° → ${degrees(event.frame_after_rad)}°` : "";
-        return (gate ? gate + "<br>" : "") + `VZ ${index + 1}/${events.length} · Rz(${degrees(event.angle_rad)}°)${frame} · zero duration`;
+        const operation = event.kind === "shift_phase" ?
+          `Drive shift ${degrees(event.angle_rad)}°` : `VZ · Rz(${degrees(event.angle_rad)}°)`;
+        return (gate ? gate + "<br>" : "") + `${index + 1}/${events.length} · ${operation}${frame} · zero duration`;
       }).join("<br>");
-      // Coincident VZs share one line with ordered hover text. The auxiliary
+      // Coincident updates share one line with ordered hover text. The auxiliary
       // axis is presentation-only, so these lines never affect DAC scaling.
       trace.x.push(time * 1e6, time * 1e6, time * 1e6, null);
       trace.y.push(.02, .5, .98, null);
@@ -549,7 +626,7 @@
       for (let i = 0; i < 3; i++) trace.customdata.push([entry.ordinal, entry.point, entry.shot, detail]);
       trace.customdata.push(null);
     }
-    return {traces: [...traces.values()], count};
+    return {traces: [...traces.values()], count, shiftCount};
   }
 
   async function replayExecutions(payload, entries, window, options = {}) {
@@ -677,15 +754,42 @@
       // Never draw a line between independent regions or shots.
       if (!colorByPulse) breakLine(byKey.get(key));
     }
-    const virtual = virtualZTraces(payload.points, entries, window, inventory);
-    return {traces: [...traces, ...virtual.traces, ...toneTraces], inventory, overview, bins, exact, requested, firstTable, virtualZCount: virtual.count,
+    const frames = frameTraces(payload.points, entries, window, inventory);
+    return {traces: [...traces, ...frames.traces, ...toneTraces], inventory, overview, bins, exact, requested, firstTable,
+      virtualZCount: frames.count, shiftCount: frames.shiftCount,
       ddsInventory: toneInventory, ddsVertices, hasDDS: toneInventory.length > 0};
+  }
+
+  async function replayAligned(payload, entries, window, options = {}) {
+    // Share the existing exact-sample budget across the independent rows.
+    const limit = options.max_samples || payload.max_samples || 100000;
+    const max_samples = Math.max(1, Math.floor(limit / entries.length));
+    const data = {traces: [], rows: [], requested: 0, bins: 0, exact: 0, ddsVertices: 0,
+      virtualZCount: 0, shiftCount: 0, overview: false, firstTable: null};
+    for (const [i, entry] of entries.entries()) {
+      if (options.cancelled?.()) return null;
+      const row = await replayExecutions(payload, [entry], window, {...options, max_samples});
+      if (!row) return null;
+      const {coordinates} = payload.points.find(point => point.index === entry.point);
+      data.rows.push({entry, coordinates, empty: !row.requested && !row.ddsVertices && !row.virtualZCount && !row.shiftCount});
+      for (const trace of row.traces) {
+        trace.yaxis = rowAxis(i, trace.yaxis);
+        trace.uid = `row${entry.ordinal}_${trace.uid}`;
+        if (i) trace.showlegend = false;
+        data.traces.push(trace);
+      }
+      for (const key of ["requested", "bins", "exact", "ddsVertices", "virtualZCount", "shiftCount"]) data[key] += row[key];
+      for (const key of ["inventory", "ddsInventory", "hasDDS"]) data[key] = row[key];
+      data.overview ||= row.overview;
+      if (!data.firstTable || entry.point === options.inspectPoint) data.firstTable = row.firstTable;
+    }
+    return data;
   }
 
   const api = {decodeWindow, overviewWindow, sequenceWindow, walk, sampleCeil, fraction, decimal, inputWindow,
     formatWindow, queryWindow, pulseWindow, previewWindow, windowSummary,
     channelInventory, replayExecutions, ddsWindow, ddsTraces, ddsInventory, outputAxes, toggleChannel, traceUid,
-    cacheLimitBytes: CACHE_LIMIT};
+    replayAligned, alignedLayout, cacheLimitBytes: CACHE_LIMIT};
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   else root.TaiyiOutputSimulator = api;
   if (typeof document === "undefined" || !document.getElementById("output-data")) return;
@@ -693,7 +797,7 @@
   const payload = JSON.parse(document.getElementById("output-data").textContent);
   const $ = id => document.getElementById(id);
   const controls = ["point", "group", "card", "channel", "pulse", "start", "duration", "units", "display", "color-by", "selection-mode", "projection", "execution-start", "execution-count", "shot-index"];
-  const elements = Object.fromEntries(controls.map(id => [id, $(id)]));
+  const elements = Object.fromEntries([...controls, "vary"].map(id => [id, $(id)]));
   const query = new URLSearchParams(root.location.search);
   const hiddenChannels = new Set();
   let current = null, generation = 0, selectedPulse = null, plotEventsBound = false;
@@ -773,7 +877,10 @@
       if (shape.interpretation === "waveform") {
         lines.push(`Direct DAC waveform with gain ${selectedPulse.amplitude}.`);
       } else {
-        lines.push(`Carrier ${selectedPulse.frequency_hz} Hz with resolved start phase ${selectedPulse.phase_rad.toPrecision(8)} rad.`);
+        for (const gate of selectedPulse.gate_annotations || []) {
+          lines.push(`Gate ${gate.native_gate} · Clifford #${gate.clifford_index}${gate.recovery ? " · RECOVERY" : ""}`);
+        }
+        lines.push(...phaseLines(selectedPulse), `Carrier ${selectedPulse.frequency_hz} Hz.`);
         lines.push(`Envelope ${shape.interpretation || shape.kind} with amplitude ${selectedPulse.amplitude}.`);
       }
       if (selectedPulse.phase_modulation) lines.push(`Local phase: ${JSON.stringify(selectedPulse.phase_modulation)}.`);
@@ -782,16 +889,25 @@
   }
   function selection() {
     const mode = elements["selection-mode"].value;
+    const aligned = mode === "aligned", local = aligned || mode === "detail";
+    $("vary-label").hidden = !aligned;
+    $("shot-label").hidden = !local;
+    $("start-label").hidden = $("count-label").hidden = local;
+    const shot = Math.max(0, Math.min(payload.execution_axis.shots - 1, Math.trunc(Number(elements["shot-index"].value) || 0)));
+    if (local) elements["shot-index"].value = String(shot);
+    if (aligned) return root.ViewerExecution.alignedExecutions(payload.execution_axis, payload.points, {
+      point: point().index, shot, vary: elements.vary.value, projection: elements.projection.value
+    });
     const selected = root.ViewerExecution.selectExecutions(payload.execution_axis, {
       start: mode === "detail" ? 0 : Math.max(0, Math.trunc(Number(elements["execution-start"].value) || 0)),
       count: Math.max(1, Math.min(500, Math.trunc(Number(elements["execution-count"].value) || 50))),
       point: mode === "all" ? null : point().index,
-      shot: mode === "detail" ? Math.max(0, Math.min(payload.execution_axis.shots - 1, Math.trunc(Number(elements["shot-index"].value) || 0))) : null,
+      shot: local ? shot : null,
       projection: elements.projection.value
     });
-    if (mode === "detail") selected.entries = selected.entries.map(entry => ({...entry,
-      offset_s: 0, offset_fraction: ["0", "1"], start_s: entry.local_start_s, end_s: entry.local_end_s}));
-    return {...selected, local: mode === "detail"};
+    if (local) selected.entries = selected.entries.map(entry =>
+      root.ViewerExecution.localEntry(entry, payload.execution_axis, elements.projection.value));
+    return {...selected, local};
   }
   function setWindow(start, duration) {
     const formatted = formatWindow(start, duration);
@@ -799,8 +915,8 @@
   }
   function fitSelection() {
     const selected = selection(), entries = selected.entries;
-    const first = entries.length ? entries[0].start_s : 0;
-    const last = entries.length ? entries[entries.length - 1].end_s : first + 1e-6;
+    const first = entries.length ? Math.min(...entries.map(e => e.start_s)) : 0;
+    const last = entries.length ? Math.max(...entries.map(e => e.end_s)) : first + 1e-6;
     setWindow(first, Math.max(1e-12, last - first));
   }
   function selectPreview(edge = false) {
@@ -842,13 +958,15 @@
     try {
       const selected = selection(), window = inputWindow(elements.start.value, elements.duration.value);
       const start = Number(window.start_s), duration = Number(window.duration_s);
-      const data = await replayExecutions(payload, selected.entries, window, {
-        units: elements.units.value, display: elements.display.value, color_by: elements["color-by"].value, cancelled: () => token !== generation
+      const replay = selected.aligned ? replayAligned : replayExecutions;
+      const data = await replay(payload, selected.entries, window, {
+        units: elements.units.value, display: elements.display.value, color_by: elements["color-by"].value,
+        inspectPoint: point().index, cancelled: () => token !== generation
       });
       if (!data || token !== generation) return;
       await queuePlot(async () => {
         if (token !== generation) return;
-        const empty = !data.requested && !data.ddsVertices && !data.virtualZCount;
+        const empty = !data.requested && !data.ddsVertices && !data.virtualZCount && !data.shiftCount;
         for (const trace of data.traces) trace.visible = hiddenChannels.has(trace.legendgroup || trace.uid) ? "legendonly" : true;
         const visibleEntries = selected.entries.filter(entry => entry.end_s >= start && entry.start_s <= start + duration);
         const annotations = visibleEntries.length <= 16 ? visibleEntries.map(entry => ({
@@ -857,6 +975,7 @@
         })) : [];
         const layout = {
           paper_bgcolor: "#fffef9", plot_bgcolor: "#fffef9", font: {family: "Segoe UI, Arial, sans-serif", color: "#252b2a"},
+          hoverlabel: {bgcolor: "#183648", bordercolor: "#73959d", font: {color: "#ffffff", size: 13}, align: "left"},
           height: data.hasDDS ? 850 : 560,
           margin: {l: 90, r: 24, t: 42, b: data.hasDDS ? 150 : 92}, showlegend: true, hovermode: "closest", dragmode: "zoom",
           legend: {orientation: "h", y: data.hasDDS ? -.16 : -.2, x: 0, itemdoubleclick: false, title: {text: "Click a channel / DDS quantity to show or hide"}},
@@ -866,6 +985,11 @@
           shapes: selected.local ? [] : boundaries(selected, start, start + duration),
           annotations: empty ? [{xref: "paper", yref: "paper", x: .5, y: .6, text: "No AWG samples or DDS commands in this window", showarrow: false}] : annotations
         };
+        if (selected.aligned) {
+          Object.assign(layout, alignedLayout(data.rows, elements.units.value, data.hasDDS, data.inventory.length > 0));
+          layout.legend.y = -64 / (layout.height - layout.margin.t - layout.margin.b);
+          layout.xaxis.title.text = "Local control T0 (µs) · aligned shots";
+        }
         if ($("waveform").style) $("waveform").style.height = `${layout.height}px`;
         await Plotly.react("waveform", data.traces, layout, {responsive: true, displaylogo: false, scrollZoom: true,
           modeBarButtonsToRemove: ["select2d", "lasso2d", "autoScale2d"], toImageButtonOptions: {filename: "taiyidsl_dac_sequence", format: "svg"}});
@@ -883,15 +1007,23 @@
           plotEventsBound = true;
         }
         $("trace-title").textContent = (data.hasDDS ? `${data.inventory.length} AWG channels + ${data.ddsInventory.length} DDS tones` : `All ${data.inventory.length} card channels`) + ` · ${selected.entries.length} execution windows`;
-        $("stats").textContent = (data.overview ? `${data.requested.toLocaleString()} samples covered · ${data.bins.toLocaleString()} min/max bins` : `${data.exact.toLocaleString()} exact samples · no skipped samples`) +
+        $("stats").textContent = (data.overview ? `${data.requested.toLocaleString()} samples covered · ${data.bins.toLocaleString()} min/max bins` +
+          (data.exact ? ` · ${data.exact.toLocaleString()} exact samples` : "") : `${data.exact.toLocaleString()} exact samples · no skipped samples`) +
           (data.virtualZCount ? ` · ${data.virtualZCount} virtual Z updates` : "") +
+          (data.shiftCount ? ` · ${data.shiftCount} drive frame shifts` : "") +
           (data.hasDDS ? ` · ${data.ddsVertices.toLocaleString()} DDS command vertices` : "");
         sampleTable(data);
-        $("execution-summary").textContent = selected.local ? `Point ${selected.entries[0]?.point} · shot ${selected.entries[0]?.shot} · execution ${selected.entries[0]?.ordinal} · local time` :
+        $("execution-summary").textContent = selected.aligned ?
+          `Rows ${selected.start + 1}–${selected.start + selected.entries.length} of ${selected.filtered_total} · aligned at control T0` :
+          selected.local ? `Point ${selected.entries[0]?.point} · shot ${selected.entries[0]?.shot} · execution ${selected.entries[0]?.ordinal} · local time` :
           `Execution order ${payload.execution_axis.mode} · ${selected.entries.length} of ${selected.filtered_total} selected executions${selected.truncated ? " · more available in Advanced" : ""}`;
-        $("page-next").hidden = !selected.truncated;
-        $("page-previous").hidden = Number(elements["execution-start"].value) <= 0 || selected.local;
-        const scope = selected.local ? "Local shot/control time; all channels remain visible." : "Consecutive compiled windows. Host waits and variable native preparation are omitted at the dotted boundaries; this is not measured wall-clock time.";
+        $("page-next").hidden = selected.aligned ? selected.nextPoint === undefined : !selected.truncated;
+        $("page-previous").hidden = selected.aligned ? selected.previousPoint === undefined : Number(elements["execution-start"].value) <= 0 || selected.local;
+        $("page-next").textContent = selected.aligned ? "Next rows" : "Next executions";
+        $("page-previous").textContent = selected.aligned ? "Previous rows" : "Previous executions";
+        const scope = selected.aligned ? "Each row is an independent shot. Zoom across rows to compare the same local interval." :
+          selected.local ? "Local shot/control time; all channels remain visible." :
+          "Filtering retains display positions. This is not measured wall-clock time. Dotted boundaries omit variable preparation and host waits.";
         notice(`${scope} ${data.overview ? "Exact min/max of final DAC samples; zoom for individual samples." : "Final packed DAC samples; display offsets do not change carrier phase."}` +
           (data.hasDDS ? " DDS frequency/amplitude are quantized command predictions, not RF/DAC samples. Tone output holds through omitted shot/host gaps while the session remains open; their durations are unknown." : "") +
           (empty ? data.hasDDS ? " No Spectrum output in this selected window." : " This scan point contains no Spectrum AWG program in the selected window." : ""));
@@ -911,12 +1043,21 @@
   }
 
   $("experiment").textContent = payload.name;
-  fill(elements.point, payload.points.map((item, i) => [i, `${item.index} · ${JSON.stringify(item.coordinates)}`]), query.get("point"));
+  const axes = Object.keys(payload.points[0]?.coordinates || {});
+  const rbAxis = axes.includes("depth") && axes.includes("sequence_id") ? "sequence_id" :
+    axes.includes("rb_length") && axes.includes("rb_sequence") ? "rb_sequence" : null;
   const detailQuery = ["point", "shot", "group", "card", "channel", "logical_id", "t0", "t1"].some(key => query.has(key));
-  fill(elements["selection-mode"], [["all", "All points and shots"], ["point", "Selected point's shots"], ["detail", "One point / shot · local time"]], detailQuery ? "detail" : "all");
+  const mode = query.get("mode") || (detailQuery ? "detail" : rbAxis ? "aligned" : "all");
+  // An unlinked RB page starts on a group with RF, keeping the empty baseline selectable.
+  const firstActive = mode === "aligned" && rbAxis ? payload.points.find(p => p.cards.length)?.index : 0;
+  fill(elements.point, payload.points.map((item, i) => [i, [`P${item.index}`, coordinateLabel(item.coordinates)].filter(Boolean).join(" · ")]), query.get("point") ?? firstActive);
+  fill(elements.vary, [["", "All points"], ...axes.map(key => [key, key])], query.get("vary") ?? rbAxis ?? "");
+  fill(elements["selection-mode"], [["all", "All points · accumulated"], ["point", "Selected point's shots · accumulated"],
+    ["detail", "One point / shot · local time"], ["aligned", "Aligned shots · local T0"]], mode);
   fill(elements["color-by"], [["pulse", "By physical pulse"], ["channel", "By channel"]], query.get("color_by") === "channel" ? "channel" : "pulse");
   fill(elements.projection, [["awg", "Spectrum gate windows · omit other stages"], ["control", "Full known control windows"]], "awg");
   elements["execution-start"].value = "0"; elements["execution-count"].value = "50";
+  elements["shot-index"].max = payload.execution_axis.shots - 1;
   elements["shot-index"].value = query.get("shot") || "0";
   updateGroups(query.get("group")); updateCards(query.get("card")); updateChannels(query.get("channel")); updatePulses(query.get("logical_id"));
   const t0 = query.get("t0"), t1 = query.get("t1");
@@ -925,15 +1066,16 @@
   } else if (selectedPulse) selectPreview();
   else fitSelection();
 
-  elements.point.addEventListener("change", () => {
+  function changePoint() {
     updateGroups(elements.group.value); updateCards(elements.card.value); updateChannels(elements.channel.value); updatePulses();
     if (elements["selection-mode"].value !== "all") changeSelection();
-  });
+  }
+  elements.point.addEventListener("change", changePoint);
   elements.group.addEventListener("change", () => {updateCards(); updateChannels(); updatePulses();});
   elements.card.addEventListener("change", () => {updateChannels(); updatePulses();});
   elements.channel.addEventListener("change", () => updatePulses());
   elements.pulse.addEventListener("change", showMetadata);
-  for (const id of ["selection-mode", "projection", "execution-start", "execution-count", "shot-index"]) elements[id].addEventListener("change", changeSelection);
+  for (const id of ["selection-mode", "vary", "projection", "execution-start", "execution-count", "shot-index"]) elements[id].addEventListener("change", changeSelection);
   $("full-sequence").addEventListener("click", changeSelection);
   $("focus-pulse").addEventListener("click", () => {if (selectPreview()) render();});
   $("pulse-edge").addEventListener("click", () => {if (selectPreview(true)) render();});
@@ -941,7 +1083,18 @@
   elements["color-by"].addEventListener("change", render);
   $("render").addEventListener("click", render);
   for (const id of ["start", "duration"]) elements[id].addEventListener("keydown", event => {if (event.key === "Enter") render();});
-  $("page-next").addEventListener("click", () => {elements["execution-start"].value = selection().next_start; changeSelection();});
-  $("page-previous").addEventListener("click", () => {elements["execution-start"].value = Math.max(0, Number(elements["execution-start"].value) - Number(elements["execution-count"].value)); changeSelection();});
+  function turnPage(next) {
+    const selected = selection();
+    if (selected.aligned) {
+      elements.point.value = String(next ? selected.nextPoint : selected.previousPoint);
+      changePoint();
+    } else {
+      elements["execution-start"].value = next ? selected.next_start :
+        Math.max(0, Number(elements["execution-start"].value) - Number(elements["execution-count"].value));
+      changeSelection();
+    }
+  }
+  $("page-next").addEventListener("click", () => turnPage(true));
+  $("page-previous").addEventListener("click", () => turnPage(false));
   render();
 })(typeof globalThis !== "undefined" ? globalThis : this);

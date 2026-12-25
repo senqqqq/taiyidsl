@@ -26,7 +26,8 @@ from taiyidsl.backends.artiq_spectrum.awg import materialize_segment, reconstruc
 from ..ir import CompileError
 from ..serialization import to_jsonable
 from .dds_view import dds_card_views as _dds_views
-from .gate_annotations import point_gate_annotations
+from .gate_annotations import point_frame_shifts, point_gate_annotations
+from .pulse_phase import pulse_phases
 from .resources import asset_text
 
 DEFAULT_MAX_SAMPLES = 100_000
@@ -172,14 +173,20 @@ def simulate_output(
     return result
 
 
-def _annotated_pulses(pulses, labels):
+def _annotated_pulses(compiled, point, pulses, labels):
     """Join display-only gate labels through compiled logical IDs, without mutation."""
     result = []
-    for pulse in pulses:
+    phases = pulse_phases(compiled, point, pulses)
+    for pulse, phase in zip(pulses, phases, strict=True):
         gates = [
             dict(labels[key]) for key in pulse.get("logical_id", ()) if key in labels
         ]
-        result.append({**pulse, "gate_annotations": gates} if gates else pulse)
+        item = dict(pulse)
+        if gates:
+            item["gate_annotations"] = gates
+        if phase:
+            item["phase_terms"] = phase
+        result.append(item)
     return result
 
 
@@ -259,7 +266,9 @@ def _payload(compiled, *, max_embedded_bytes=DEFAULT_MAX_EMBEDDED_BYTES):
                     ],
                     "calibration_status": view["calibration_status"],
                     "physical_duration_samples": program["physical_duration_samples"],
-                    "pulses": _annotated_pulses(program["pulses"], labels),
+                    "pulses": _annotated_pulses(
+                        compiled, point, program["pulses"], labels
+                    ),
                     "segments": segments,
                     "steps": program["steps"],
                 }
@@ -270,6 +279,7 @@ def _payload(compiled, *, max_embedded_bytes=DEFAULT_MAX_EMBEDDED_BYTES):
                 "coordinates": point.coordinates,
                 "cards": views,
                 "virtual_z": virtual_z,
+                "frame_shifts": point_frame_shifts(compiled, point),
                 "dds": list(
                     _dds_views(
                         compiled, point, control_window=control_windows[point.index]
@@ -310,16 +320,19 @@ def write_output_simulator(
     large HTML files; long zero waits remain compact. Modern browsers supporting
     ``DecompressionStream('deflate')`` are required; no network or SDK is used.
 
-    The default shows all card channels and consecutive executions (up to fifty
-    per page), ordered by the compiled averaging/chunk plan. Only known Spectrum
+    The viewer shows all card channels. RB sweeps with a depth and sequence
+    coordinate open on separate rows aligned to local T0. Other sweeps start
+    with consecutive executions (up to fifty per page), ordered by the
+    compiled averaging/chunk plan. In that mode only known Spectrum
     windows are concatenated; native preparation/readout and unknown host waits
     are omitted at marked boundaries. Known DDS hold spans these fixed windows;
     unknown shot gaps remain unmeasured. Advanced controls can select full known
-    control windows or local detail. This is not a measured wall-clock axis.
+    control windows. Compare points with ``mode=aligned`` and an optional
+    ``vary`` coordinate. Displayed intervals exclude unknown wall-clock gaps.
 
     Links select ``point``, ``shot``, ``group``, ``card``, ``channel``,
     ``logical_id``, ``t0`` and ``t1`` (seconds relative to shot T0) in local detail
-    mode without hiding the other channels. The clickable legend controls
+    mode by default without hiding other channels. The clickable legend controls
     visibility across zooms. Windows exceeding the sample budget use labelled
     exact min/max DAC bins; zoom switches to individual samples. Display offsets
     do not enter sample decoding or rephase repeated shots.
@@ -417,7 +430,15 @@ width:100%;font:12px Consolas,monospace}th,td{text-align:right;padding:7px 12px;
 border-bottom:1px solid var(--line)}th{position:sticky;top:0;background:var(--panel);
 color:var(--muted)}#sample-note{padding:0 18px;color:var(--muted);font-size:12px}
 #metadata{white-space:pre-wrap;overflow-wrap:anywhere;margin:0}a{color:var(--teal)}
-#intervals{color:var(--muted);line-height:1.5;margin:12px 0 0}
+.view-options{display:flex;align-items:end;gap:12px;flex-wrap:wrap;margin:16px 0}
+.view-options label{min-width:0;flex:1 1 165px;font-size:12px;color:var(--muted)}
+.view-options select,.view-options input{display:block;width:100%;margin-top:5px}
+.view-options .point{flex:2 1 245px}.view-options .shot{flex:0 1 95px}
+.view-options .mode{flex:1.4 1 225px}.controls [hidden]{display:none}
+.toolbar button{padding:8px 12px}.toolbar #execution-summary{font-size:13px}
+.inspection[open] #metadata{padding:10px 18px 16px;color:#285355}
+#intervals{padding:0 18px;font-size:13px;color:var(--muted);
+line-height:1.5;margin:12px 0 0}
 button:disabled{opacity:.45;cursor:default}
 @media(max-width:800px){main{padding:18px}.controls{grid-template-columns:1fr 1fr}
 h1{font-size:28px}.footer{grid-template-columns:1fr}header{flex-direction:column}
@@ -426,9 +447,16 @@ h1{font-size:28px}.footer{grid-template-columns:1fr}header{flex-direction:column
 <header><div><div class="eyebrow">TaiyiDSL / Waveform inspection</div>
 <h1>Output simulator</h1><p class="subtitle" id="experiment"></p>
 <p class="subtitle">Ideal DAC reconstruction for AWG and native Spectrum DDS
-frequency/amplitude commands · all channels and repeated shots on one time axis
+frequency/amplitude commands · local control time or accumulated windows
 </p></div>
 <span class="badge">OFFLINE · SPECTRUM</span></header>
+<div class="view-options">
+<label class="mode">Executions<select id="selection-mode"></select></label>
+<label class="point">Point to inspect<select id="point"></select></label>
+<label id="vary-label" hidden>Compare across<select id="vary"></select></label>
+<label class="shot" id="shot-label">Shot index
+<input id="shot-index" type="number" min="0" value="0"></label>
+</div>
 <div class="toolbar"><button id="full-sequence">Fit sequence</button>
 <label>AWG color <select id="color-by" aria-label="AWG color"></select></label>
 <span id="execution-summary"></span>
@@ -438,15 +466,11 @@ frequency/amplitude commands · all channels and repeated shots on one time axis
 <details class="inspection" id="advanced"><summary>Advanced · selection, time window and
 pulse inspection</summary>
 <section class="controls" aria-label="Advanced waveform controls">
-<label class="wide">Executions<select id="selection-mode"></select></label>
 <label class="wide">Time axis<select id="projection"></select></label>
-<label>First execution
+<label id="start-label">First execution
 <input id="execution-start" type="number" min="0" value="0"></label>
-<label>Maximum shown
+<label id="count-label">Maximum shown
 <input id="execution-count" type="number" min="1" max="500" value="50"></label>
-<label>Point to inspect<select id="point"></select></label>
-<label>Shot for local detail
-<input id="shot-index" type="number" min="0" value="0"></label>
 <label>Window start (µs)<input id="start" type="number" step="any"></label>
 <label>Window length (µs)<input id="duration" type="number" step="any" min="0"></label>
 <label>AWG vertical axis<select id="units"><option value="codes">DAC code</option>
@@ -479,20 +503,26 @@ Use the legend to show or hide a channel.</p>
 __NATIVE_LIFECYCLE__
 <section class="footer"><div><strong>Reading this view</strong><br>
 All active cards and channels appear together; click a legend item to show or hide it.
-The default concatenates Spectrum gate windows in execution order, including every
-pulse, move, delay between regions, compensation prefix and physical tail. Dotted
-boundaries omit other preparation/readout stages and unknown host waits;
-this is not elapsed wall-clock time.
-Advanced can show full known control windows or a single local shot.<br>
+Aligned rows share local control T0. Each row uses the selected shot index at
+one point. Compare across one coordinate to hold the other values fixed, or
+select all points. Use Point to inspect to choose a row for pulse inspection.
+Accumulated views concatenate Spectrum windows in execution order, including
+delays, compensation prefixes and tails. Filtering to one point preserves its
+positions on that axis. Dotted boundaries omit preparation and host waits.
+Advanced can include known control stages.<br>
 Each shot replays its compiled bytes. Display offsets never change the carrier phase.
 By physical pulse colors each occurrence on a channel in time order; repeated shots
 keep the same colors. Gray marks samples outside pulse intervals. Switch to By channel
 for fixed output colors; the legend always controls the entire channel.
 Pulse numbers identify physical pulses, not Clifford gates or virtual Z operations.
-When frozen RB metadata is present, hover also identifies the native gate,
-Clifford index and recovery. Dotted vertical lines with triangle tips mark virtual Z:
-hover for the angle and frame update. Coincident VZ operations share one line with
-ordered details; these zero-duration annotations do not change the DAC waveform.
+Gate phase includes the drive frame. Carrier phase advances from its reference.
+RF start phase includes both, with output mapping, calibration and modulation.
+Phase jump compares both sides of one shared boundary on the same output.
+An em dash indicates that the comparison is unavailable.
+Frozen RB gate words identify the native gate, Clifford index and recovery.
+Dotted lines with triangle tips mark frame changes. Hover for the operation and
+frame values. Rz(θ) subtracts θ from the frame. A drive shift adds its signed
+angle. Coincident updates share one line in source order and add no samples.
 Long windows show exact min/max DAC bins; zoom loads individual samples.
 No RF is regenerated, and samples outside finite AWG programs remain undefined.
 Native Spectrum DDS tones appear in separate frequency (MHz) and amplitude (FS)
@@ -507,8 +537,8 @@ configured full-scale range. Timing declarations are not hardware validation.
 ARTIQ DDS/TTL outputs remain in the pulse sheet. Within each shot, all cards use the
 same __TIME_REFERENCE__; declared trigger latency and calibration
 prefixes are already included.
-The overview is paged only when more than 50 executions exist; Advanced can change
-its bounded range without duplicating resident waveform data.</div></section>
+The accumulated overview starts with up to 50 executions. Aligned pages show
+up to six points at a time.</div></section>
 </main><script id="output-data" type="application/json">__PAYLOAD__</script>
 <script>__SCRIPT__</script></body></html>
 """

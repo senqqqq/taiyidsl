@@ -45,6 +45,7 @@
         view.sample0_time_s + view.physical_duration_samples / view.sample_rate_hz);
       for (const view of point.dds || []) bounds.push(view.command_start_s, view.command_end_s);
       for (const event of point.virtual_z || []) bounds.push(event.time_s);
+      for (const event of point.frame_shifts || []) bounds.push(event.time_s);
       if (!bounds.length) return {start_s: "0", duration_s: "0.000001"};
       const start = Math.min(...bounds), end = Math.max(...bounds);
       return {start_s: String(start), duration_s: String(Math.max(end - start, 1e-9))};
@@ -144,7 +145,8 @@
       }
       const awg = result.overview ? `${result.bins} exact DAC min/max bins; zoom for individual samples` : `${result.exact} exact DAC samples`;
       const dds = result.hasDDS ? ` DDS: ${result.ddsVertices} command vertices; frequency MHz / amplitude FS. Hold continues; unknown host/shot gaps have no assigned duration.` : "";
-      const frames = result.virtualZCount ? ` ${result.virtualZCount} virtual Z updates (zero duration).` : "";
+      const frames = (result.virtualZCount ? ` ${result.virtualZCount} virtual Z updates (zero duration).` : "") +
+        (result.shiftCount ? ` ${result.shiftCount} drive frame shifts (zero duration).` : "");
       $("notice").textContent = `${awg}; ${Object.keys(packed).length} packed segments loaded.${frames}${dds} Not hardware acceptance.`;
     } catch (error) { if (token === generation) $("notice").textContent = error.message; }
   }

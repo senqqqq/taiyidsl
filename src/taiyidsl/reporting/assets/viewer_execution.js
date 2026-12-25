@@ -119,7 +119,35 @@
       duration_s: number(data.elapsed), projection,
       axis_kind: 'concatenated_known_windows', wall_clock_time: false};
   }
-  const api = {selectExecutions, MAX_PAGE_SIZE};
+  function localEntry(entry, axis, projection) {
+    const window = axis.points.find(item => item.index === entry.point)[projection];
+    return {...entry, offset_s: 0, offset_fraction: ["0", "1"],
+      start_fraction: window.start_fraction, end_fraction: window.end_fraction,
+      start_s: entry.local_start_s, end_s: entry.local_end_s};
+  }
+
+  // Compare one repetition of each point. Keep the real execution ordinal and
+  // change only the display offset. Never construct the point × shot product.
+  const ALIGNED_ROWS = 6;
+  function alignedExecutions(axis, points, {point, shot, vary, projection}) {
+    const data = prepare(axis, projection);
+    integer(shot, "shot");
+    if (shot >= data.shots) throw new Error("Shot is outside the experiment.");
+    const anchor = points.find(item => item.index === point);
+    if (!anchor) throw new Error("Unknown execution point.");
+    const fixed = Object.entries(anchor.coordinates || {}).filter(([key]) => key !== vary);
+    const matching = vary ? points.filter(item =>
+      fixed.every(([key, value]) => item.coordinates?.[key] === value)) : points;
+    const start = Math.floor(matching.indexOf(anchor) / ALIGNED_ROWS) * ALIGNED_ROWS;
+    const entries = matching.slice(start, start + ALIGNED_ROWS).map(item => {
+      const ordinal = ordinalFor(data, axis.mode, item.index, shot);
+      return localEntry(entryAt(axis, data, ordinal), axis, projection);
+    });
+    return {entries, local: true, aligned: true, start, filtered_total: matching.length,
+      previousPoint: matching[start - ALIGNED_ROWS]?.index,
+      nextPoint: matching[start + ALIGNED_ROWS]?.index};
+  }
+  const api = {selectExecutions, alignedExecutions, localEntry, MAX_PAGE_SIZE};
   root.ViewerExecution = api;
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
 })(typeof globalThis !== 'undefined' ? globalThis : this);

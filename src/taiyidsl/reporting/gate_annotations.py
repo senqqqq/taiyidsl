@@ -179,17 +179,32 @@ def point_gate_annotations(compiled, point):
     and compiled control region agree. Inconsistent RB metadata raises rather
     than silently assigning a wrong gate. Other experiments receive no inferred
     gate labels, while their actual Spectrum ``rz`` events still become markers.
-    Marker timestamps remain local to ``point.origin_mu``. Original event order,
+    Logical marker timestamps are relative to control T0. Original event order,
     coincident updates and terminal recovery Z operations are preserved.
     Missing frame phase values remain ``None``; no phase is reconstructed here.
     """
     events = getattr(point, "logical_events", [])
     labels = _rb_labels(compiled, point, events)
+    return labels, _frame_markers(compiled, point, labels, "rz")
+
+
+def point_frame_shifts(compiled, point):
+    """Keep explicit drive phase increments separate from logical Rz angles."""
+    return _frame_markers(compiled, point, {}, "shift_phase")
+
+
+def _frame_markers(compiled, point, labels, kind):
     spectrum = getattr(compiled.setup, "spectrum", None)
     groups = getattr(spectrum, "groups", {})
-    virtual_z = []
-    for event in events:
-        if event.kind != "rz" or event.params.get("route") != "spectrum":
+    markers = []
+    changes = (
+        event
+        for event in getattr(point, "logical_events", ())
+        if event.kind in ("rz", "shift_phase")
+        and event.params.get("route") == "spectrum"
+    )
+    for order, event in enumerate(changes):
+        if event.kind != kind:
             continue
         params = event.params
         group_name = params.get("group")
@@ -200,10 +215,14 @@ def point_gate_annotations(compiled, point):
             for name in params.get("target_devices", [])
             if name in outputs
         }
-        virtual_z.append(
+        markers.append(
             {
-                "time_s": (event.start_mu - point.origin_mu)
-                * float(compiled.setup.tick_seconds),
+                "kind": kind,
+                "order": order,
+                # Only physical event timestamps include trigger pre-roll.
+                "time_s": float(
+                    event.start_mu * Fraction(str(compiled.setup.tick_seconds))
+                ),
                 "logical_ids": list(event.logical_ids),
                 "signal": event.signal,
                 "group": group_name,
@@ -222,4 +241,4 @@ def point_gate_annotations(compiled, point):
                 ],
             }
         )
-    return labels, virtual_z
+    return markers

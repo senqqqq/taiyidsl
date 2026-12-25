@@ -16,7 +16,7 @@ from taiyidsl.backends.artiq_spectrum.awg import materialize_segment
 
 from .._artifact_io import atomic_json
 from ..compiler.store import ArtifactSegments
-from .gate_annotations import point_gate_annotations
+from .gate_annotations import point_frame_shifts, point_gate_annotations
 from .output_simulator import _annotated_pulses, _card_views, _dds_views
 from .resources import asset_bytes
 from .viewer_execution import execution_axis
@@ -116,7 +116,9 @@ def export_store_report(store, directory, *, captures=()):
                         ],
                         "segments": segments,
                         "steps": program["steps"],
-                        "pulses": _annotated_pulses(program["pulses"], labels),
+                        "pulses": _annotated_pulses(
+                            compiled, point, program["pulses"], labels
+                        ),
                     }
                 )
             points.append(
@@ -125,6 +127,7 @@ def export_store_report(store, directory, *, captures=()):
                     "coordinates": point.coordinates,
                     "cards": cards,
                     "virtual_z": virtual_z,
+                    "frame_shifts": point_frame_shifts(compiled, point),
                     "dds": list(
                         _dds_views(compiled, point, control_window=windows[point.index])
                     ),

@@ -175,7 +175,8 @@ def test_generic_coincident_virtual_z_deduplicates_outputs_and_keeps_unknown_fra
     assert [m["logical_ids"] for m in markers] == [["e0"], ["e1"]]
     assert [m["angle_rad"] for m in markers] == [math.pi / 2, -math.pi / 2]
     for marker in markers:
-        assert marker["time_s"] == pytest.approx(40e-9)
+        # Logical control time already excludes the physical trigger pre-roll.
+        assert marker["time_s"] == pytest.approx(50e-9)
         assert marker["gate_annotations"] == []
         assert marker["frame_before_rad"] is marker["frame_after_rad"] is None
         assert marker["channels"] == [{"group": "g", "card": "A", "channel": 0}]

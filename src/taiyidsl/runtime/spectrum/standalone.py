@@ -3,22 +3,21 @@
 from __future__ import annotations
 
 import copy
-import tempfile
 import threading
 from functools import partial
-from pathlib import Path
 
 from ..._artifact_io import atomic_json
 from ...backends.artiq_spectrum.validation_awg import validate_program
 from ...backends.spectrum.dds import validate_square_program
 from ...host_calls import HostCallSchedule, bound_calls
 from .._cleanup import run_cleanup
+from .._session import Session
 from ..progress import RunProgress
 from .awg import SpectrumRuntimeError
 from .standalone_card import StandaloneSpcmCard
 
 
-class StandaloneSpectrumSession:
+class StandaloneSpectrumSession(Session):
     """Own one card and execute the compiled host point/shot order."""
 
     def __init__(self, lab, *, sdk=None):
@@ -26,7 +25,8 @@ class StandaloneSpectrumSession:
             raise ValueError(
                 "Standalone hardware sessions require a physical Spectrum lab"
             )
-        self._config = copy.deepcopy(lab.setup.standalone_spectrum)
+        super().__init__(lab)
+        self._config = self.lab.setup.standalone_spectrum
         self._hardware = sdk is None
         self._signal_map = copy.deepcopy(lab.signal_map.to_dict())
         address = getattr(lab.setup, "_spectrum_addresses", {}).get(
@@ -38,9 +38,7 @@ class StandaloneSpectrumSession:
         self._lock = threading.RLock()
         self._run_lock = threading.Lock()
         self._closed = False
-        self._run_index = 0
         self.observed = None
-        self.directory = None
 
     def open(self):
         with self._lock:
@@ -50,9 +48,7 @@ class StandaloneSpectrumSession:
                 return self
             try:
                 self.observed = self._adapter.inspect(self._config.contract)
-                root = Path.cwd() / "output/hardware_sessions"
-                root.mkdir(parents=True, exist_ok=True)
-                self.directory = Path(tempfile.mkdtemp(prefix="sp_", dir=root))
+                self._start_session()
             except BaseException as exc:
                 run_cleanup([("Spectrum session", self.close)], primary_error=exc)
                 raise
@@ -145,12 +141,10 @@ class StandaloneSpectrumSession:
                 run_cleanup([("Spectrum session", self.close)], primary_error=exc)
                 raise
             programs = self._programs(compiled, observed)
-            self._run_index += 1
-            receipt_path = (
-                self.directory / f"run_{self._run_index}" / "execution_receipt.json"
-            )
-            receipt_path.parent.mkdir()
+            directory, identity = self._new_run()
+            receipt_path = directory / "execution_receipt.json"
             receipt = {
+                **identity,
                 "backend": "spectrum",
                 "card": observed,
                 "mode": self._config.card.mode,

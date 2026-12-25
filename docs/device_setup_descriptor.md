@@ -142,6 +142,22 @@ it does not exercise the ARTIQ TTL wire.
 
 ## Connect and run
 
+With `emulation=True` (the default), `lab.connect()` now returns a virtual session instead of rejecting the call. It starts no worker, opens no hardware and never configures clocks. `session.compile(exp)` uses the lab snapshot captured at connection time. `lab.compile(exp)` still works without a session.
+
+```python
+lab = LabConfig(setup, qubits=[q0], emulation=True)
+with lab.connect() as session:
+    compiled = session.compile(exp)
+    receipt = session.run(compiled)
+    print(receipt["execution_mode"], receipt["run_id"], receipt["run_dir"])
+```
+
+The virtual session follows the compiled shot order without sleeping through physical delays. It skips all `exp.call` callbacks, native kernels, card uploads and detector I/O. Optional `connect_camera(name, profile=...)` checks a local declaration, never a camera client. `completed_shots` describes simulated iterations; `camera_plans` reports expected counts only. There are no TIFFs, measurements or camera receipts. `hardware_executed` is false and simulated elapsed times never train the hardware timing estimate. Change the mode by creating a new lab and session, not by editing an existing connection.
+
+Eager sessions return `session_id`, `session_dir`, `run_id` and `run_dir` in the result and write these fields to `execution_receipt.json`. Paths are absolute strings. The host uses local time, e.g. `session_20261225_214800/run_20261225_214829_123456`; the run includes microseconds because its ID is also used by the camera service. A collision in the same directory gets a numeric suffix. Virtual runs live under `output/emulation_sessions/`; physical sessions use `output/hardware_sessions/`. The separate streaming `RunStore` keeps its own identity and recovery rules.
+
+### Physical sessions
+
 Constructing `LabConfig(..., emulation=False, artiq_python=...)` still works offline. `lab.connect()` starts the separate ARTIQ process, reads the pinned `device_db`, connects the core through ARTIQ's DeviceManager and opens Spectrum cards through `spcm`. Select the worker with `artiq_python` or `TAIYIDSL_ARTIQ_PYTHON`; only Windows defaults to `.toolchains/artiq9/clang64/bin/python.exe`. See the [Linux Nix worker and offline diagnostic](nix_hardware_worker.md). Install `spcm` and its native driver in the selected hardware environment.
 
 ```python

@@ -6,6 +6,7 @@ Import the experiment-authoring API from `taiyidsl`. Importing the library works
 | --- | --- | --- |
 | Define an experiment | `Experiment`, `Square`, `FlatTopGaussian`, units, `play`, `delay`, `trig`, `acquire` | [Authoring](experiment_authoring.md) |
 | Set an external instrument during a scan | `exp.call(fn, *args, **kwargs)`, `compiled.preview_host_calls()` | [Host calls](experiment_authoring.md#run-python-at-a-host-loop-boundary) · [中文 notebook](tutorials/exp_call_zh.ipynb) |
+| Rehearse a shot plan without hardware | `LabConfig(..., emulation=True)`, `lab.connect()`, `session.compile(exp)`, `session.run(compiled)` | [Virtual and physical sessions](device_setup_descriptor.md#connect-and-run) |
 | Estimate run time and see progress in a notebook | `lab.compile(exp, timing=...)`, `compiled.estimate_duration()`, `session.run(compiled, progress="auto")` | [Timing estimates and progress](experiment_authoring.md#estimate-duration-and-follow-a-run) |
 | Trigger an external camera and archive images asynchronously | `exp.camera()`, `compiled.camera_plan()`, `session.connect_camera()`, `session.run(compiled, cameras=...)` | [原生成像、相机服务与执行回执](camera_acquisition_zh.md) |
 | Define or register a pulse, import CSV or NumPy samples | `Pulse`, `Square`, `Gaussian`, `GaussianSquare`, `SampledPulse`, `load_waveform_csv()`, `load_iq_csv()`, `Pulse.from_array()`, `PulseLibrary` | [Pulse shapes and sample grids](pulse_library.md) |
@@ -22,7 +23,7 @@ Import the experiment-authoring API from `taiyidsl`. Importing the library works
 | Integrate Spectrum hardware | `SpectrumAdapter`, `SpectrumRunner` and `SpcmAdapter` in `taiyidsl.runtime.spectrum.awg` and `SpcmDDSAdapter` in `taiyidsl.runtime.spectrum.dds` | [Spectrum](spectrum_hybrid.md) |
 | Play a shot on one Spectrum card | `DeviceSetup.from_descriptor(descriptor, spec_db=spec_db)`, `LabConfig.compile()`, and `LabConfig.connect()` | [Standalone Spectrum](spectrum_standalone.md) |
 
-`lab.compile(exp)` returns an artifact with inspection and export methods such as `export()`, `export_report()`, `visualize()` and `waveform_simulator()`. The lower-level entry point is `compile_experiment(exp, setup, mapping, ...)`. `CompiledExperiment.export_artiq()` supports an artifact compiled for ARTIQ. To change targets, compile the experiment again. Establish a connection with `lab.connect()`. A session's execution receipt records what ran. Detector retrieval follows the relevant runner's readout contract.
+`lab.compile(exp)` returns an artifact with inspection and export methods such as `export()`, `export_report()`, `visualize()` and `waveform_simulator()`. The lower-level entry point is `compile_experiment(exp, setup, mapping, ...)`. `CompiledExperiment.export_artiq()` supports an artifact compiled for ARTIQ. To change targets, compile the experiment again. Use `lab.connect()` for a virtual session by default, or explicitly set `emulation=False` for hardware. Check `execution_mode` and `hardware_executed` on the receipt. Detector retrieval follows the relevant runner's readout contract.
 
 ## Migrating from the laboratory preview
 

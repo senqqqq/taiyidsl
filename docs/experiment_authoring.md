@@ -57,7 +57,7 @@ The [Chinese notebook](tutorials/exp_call_zh.ipynb) runs the complete public ses
 
 ## Estimate duration and follow a run
 
-In Jupyter, ordinary ARTIQ, ARTIQ/Spectrum and standalone Spectrum sessions display the compile summary and update one progress bar below the running cell.
+In Jupyter, ordinary ARTIQ, ARTIQ/Spectrum and standalone Spectrum sessions display the compile summary and update one progress bar below the running cell. [Virtual sessions](device_setup_descriptor.md#connect-and-run) label this progress as simulated, skip callbacks and do not perform hardware execution. The device timing and estimation discussion below describes physical sessions.
 
 ```python
 compiled = lab.compile(exp)

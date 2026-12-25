@@ -28,7 +28,9 @@ def test_run_clock_excludes_upload_and_callback_from_shot_rate(
         exp.call(print)
         with exp.realtime():
             play(q.rf, Square(320 * ns, amplitude=0.2, frequency=1e6))
-    compiled = single_card_lab(mode).compile(exp)
+    compiled = single_card_lab(
+        mode, serial_number="OFFLINE", address=None, emulation=True
+    ).compile(exp)
     snapshots = []
     tracker = RunProgress(compiled, snapshots.append, execution_mode="injected_sdk")
     (site,) = compiled.host_execution_plan["calls"]

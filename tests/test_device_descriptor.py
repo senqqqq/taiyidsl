@@ -14,7 +14,10 @@ from taiyidsl.runtime.worker import Worker
 
 
 @pytest.mark.parametrize("mode", [None, "dds"])
-def test_standalone_descriptor_roundtrip_and_mode_selection(mode):
+def test_standalone_descriptor_roundtrip_and_mode_selection(
+    mode, tmp_path, monkeypatch
+):
+    monkeypatch.chdir(tmp_path)
     descriptor = {
         "backend": "spectrum",
         "instruments": {"bench": {"kind": "spectrum", "device": "card"}},
@@ -33,8 +36,6 @@ def test_standalone_descriptor_roundtrip_and_mode_selection(mode):
     assert setup.trigger_connections() == []
     lab = LabConfig(setup)
     assert lab.backend == "spectrum"
-    with pytest.raises(RuntimeError, match="emulation"):
-        lab.connect()
     restored = LabConfig.from_dict(json.loads(json.dumps(lab.to_dict())))
     assert restored.to_dict() == lab.to_dict()
     q = Qubit("q0")
@@ -42,10 +43,13 @@ def test_standalone_descriptor_roundtrip_and_mode_selection(mode):
     exp = Experiment("card", [q])
     with exp.average(1), exp.realtime():
         play(q.rf, pulse)
-    assert (
-        lab.compile(exp).points[0].physical_events
-        == restored.compile(exp).points[0].physical_events
-    )
+    with lab.connect() as session:
+        compiled = session.compile(exp)
+        assert (
+            compiled.points[0].physical_events
+            == restored.compile(exp).points[0].physical_events
+        )
+        assert session.run(compiled)["hardware_executed"] is False
     descriptor["instruments"]["second"] = {"kind": "spectrum", "device": "card"}
     with pytest.raises(ValueError, match="exactly one"):
         DeviceSetup.from_descriptor(descriptor, spec_db=spec_db)
@@ -322,8 +326,8 @@ def test_shared_output_is_explicit_and_mapping_is_detached():
     descriptor["signals"].clear()
     setup.connections()[0]["device"] = "incorrect"
     assert setup.connections()[0]["device"] == "nuclear_rf"
-    with pytest.raises(RuntimeError, match="emulation=True"):
-        LabConfig(setup).connect()
+    with pytest.raises(RuntimeError, match="emulation"):
+        HardwareSession(LabConfig(setup))
 
 
 def test_missing_device_and_duplicate_output_rejected():

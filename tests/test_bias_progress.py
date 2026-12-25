@@ -37,7 +37,7 @@ def offline_lab(backend, tmp_path, monkeypatch):
 
         return lab, lab.connect, submissions
 
-    lab = single_card_lab("awg", serial_number="101", emulation=False)
+    lab = single_card_lab("awg", serial_number="101", address=None, emulation=False)
     sdk, _ = awg_sdk()
     monkeypatch.setattr(
         standalone,

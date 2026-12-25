@@ -121,6 +121,9 @@ def test_standalone_launch_once_per_shot_and_confirm_end(
         assert receipt["hardware_executed"] is False
         assert receipt["compiled_sha256"] == compiled.sha256
         (file,) = session.directory.glob("run_*/execution_receipt.json")
+        assert receipt["run_id"] == file.parent.name
+        assert receipt["run_dir"] == str(file.parent)
+        assert receipt["session_id"] == session.directory.name
         assert json.loads(file.read_text(encoding="utf-8")) == receipt
         force = ("cmd", sdk.M2CMD_CARD_FORCETRIGGER)
         assert sdk.log.count(force) == 4

@@ -2,21 +2,19 @@
 
 from __future__ import annotations
 
-import copy
 import hashlib
 import json
 import queue
 import subprocess
 import threading
-import uuid
 from functools import partial
-from pathlib import Path
 
 from .._artifact_io import atomic_json, canonical_bytes
 from ..dsl.camera import camera_profile
 from ..host_calls import bound_calls
 from . import worker_env
 from ._cleanup import run_cleanup
+from ._session import Session
 from .camera_binding import bound_camera
 from .camera_client import ConnectedCamera, ImageCapClient
 from .host_call_protocol import receive_run, send_message
@@ -53,7 +51,7 @@ def _stop_process(process, *, force):
         raise
 
 
-class HardwareSession:
+class HardwareSession(Session):
     """Own connections and execution receipts; never synthesize detector data.
 
     Constructed through LabConfig.connect(), after the emulation guard.  Native
@@ -68,19 +66,13 @@ class HardwareSession:
         if not hasattr(lab.setup, "_device_db"):
             raise ValueError("Hardware sessions require a database-backed DeviceSetup")
         self._configure_awg_clocks = configure_awg_clocks
-        self.lab = copy.copy(lab)
-        self.lab.setup = copy.deepcopy(lab.setup)
-        self.lab.signal_map = copy.deepcopy(lab.signal_map)
-        # Qubit values contain immutable MappingProxyType fields; use their
-        # explicit serialization snapshot rather than pickle-based deepcopy.
-        self.lab.qubits = tuple(qubit.snapshot() for qubit in lab.qubits)
+        super().__init__(lab)
         self._process = None
         self._messages = queue.Queue()
         self._stderr = None
         self._reader = None
         self._run_lock = threading.Lock()
         self._camera = None
-        self.directory = None
         self.observed = None
 
     def _read_message(self, timeout):
@@ -113,14 +105,12 @@ class HardwareSession:
     def open(self):
         if self._process is not None:
             return self
-        root = Path.cwd()
         command, environment = worker_env.launch(
             self.lab.artiq_python,
             spectrum=self.lab.setup.spectrum is not None,
             mode="serve",
         )
-        self.directory = root / "output/hardware_sessions" / uuid.uuid4().hex
-        self.directory.mkdir(parents=True)
+        self._start_session()
         setup = self.lab.setup
         request = {
             "device_db": setup._device_db,
@@ -284,7 +274,7 @@ class HardwareSession:
                 isinstance(selected, ConnectedCamera) or handle is not None
             ) and selected is not handle:
                 raise ValueError("Camera handle is not bound to this hardware session")
-        export = self.directory / f"run_{uuid.uuid4().hex}"
+        export, identity = self._new_run()
         tracker.stage("exporting")
         compiled.export(export)
         receipt_path = export / "execution_receipt.json"
@@ -327,10 +317,10 @@ class HardwareSession:
                 raise RuntimeError(response.get("error", "Hardware worker failed"))
             result = response["result"]
             tracker.validate_receipt(result)
+            result.update(identity)
             hardware_complete = True
             if capture is not None:
                 result["hardware_status"] = "completed"
-                result["run_id"] = export.name
                 # Preserve the verified hardware outcome across slow or failed I/O.
                 atomic_json(receipt_path, {**result, "status": "awaiting_camera"})
                 tracker.stage("camera_draining")
@@ -362,6 +352,7 @@ class HardwareSession:
                         "execution_state": "unknown",
                         "physical_acceptance": "not_verified",
                     }
+                receipt.update(identity)
                 receipt["execution_mode"] = (self.observed or {}).get(
                     "execution_mode", "hardware"
                 )
@@ -379,7 +370,6 @@ class HardwareSession:
                     else:
                         hardware = "failed"
                     receipt.update(
-                        run_id=export.name,
                         status="failed",
                         error=reason,
                         hardware_status=hardware,

@@ -2,7 +2,7 @@
 
 ## Authoring and configuration
 
-A Python experiment builds a source tree. Compilation snapshots the inputs, schedules each point and lowers it to a selected target. Export and inspection work offline. A hardware session begins with an explicit connection.
+A Python experiment builds a source tree. Compilation snapshots the inputs, schedules each point and lowers it to a selected target. Export and inspection work offline. A physical session requires `emulation=False` and an explicit connection. By default `lab.connect()` creates an offline session for shot-order replay.
 
 Pass qubits, named pulses, scan values and preparation/readout parameters to a function that returns an `Experiment`. Keep the sequence visible in the function. `LabConfig` and `DeviceSetup` own wiring, clocks, resources, the backend and device calibration. `OpticsConfig` holds shared optical operating points. `Qubit.parameters` holds calibration for a qubit role. Loops, execution order and the choice of readout belong in experiment code.
 

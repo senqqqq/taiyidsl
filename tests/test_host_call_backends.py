@@ -20,7 +20,7 @@ from taiyidsl.runtime.worker import Worker
 @pytest.mark.parametrize("fail", [False, True])
 def test_standalone_host_call_precedes_card_trigger(tmp_path, monkeypatch, fail):
     monkeypatch.chdir(tmp_path)
-    lab = single_card_lab("awg", serial_number="101", emulation=False)
+    lab = single_card_lab("awg", serial_number="101", address=None, emulation=False)
     sdk, card = awg_sdk()
     observed = []
     failure = ValueError("source did not settle")

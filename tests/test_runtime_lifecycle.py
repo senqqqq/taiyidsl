@@ -5,6 +5,7 @@ import io
 import json
 import os
 import sys
+from datetime import datetime
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -12,6 +13,7 @@ import pytest
 
 from examples.host_call_demo import demo_lab
 from taiyidsl import DeviceSetup, Experiment, LabConfig, Qubit, acquire, trig, us
+from taiyidsl.runtime import _session
 from taiyidsl.runtime import session as session_module
 from taiyidsl.runtime.session import HardwareSession
 from taiyidsl.runtime.worker import Worker
@@ -70,16 +72,16 @@ def test_session_run_checks_real_compiled_acquisitions_before_export(
     receipt = {"source": "fake transport", "completed_shots": [{"point": 0, "shot": 0}]}
     if not has_acquisition:
         monkeypatch.setattr(
-            session_module,
-            "uuid",
-            SimpleNamespace(uuid4=lambda: SimpleNamespace(hex="fixture")),
+            _session,
+            "datetime",
+            SimpleNamespace(now=lambda: datetime(2026, 12, 25, 21, 48, 29, 317)),
         )
         current._messages.put(
             json.dumps(
                 {
                     "event": "progress",
                     "stage": "shot_completed",
-                    "run_id": "run_fixture",
+                    "run_id": "run_20261225_214829_000317",
                     "point": 0,
                     "shot": 0,
                 }
@@ -102,6 +104,9 @@ def test_session_run_checks_real_compiled_acquisitions_before_export(
         assert request["command"] == "run"
         exported = Path(request["directory"])
         assert exported.parent == tmp_path
+        assert result["session_id"] == tmp_path.name
+        assert result["run_id"] == exported.name
+        assert result["run_dir"] == str(exported)
         assert (exported / "experiment.py").is_file()
         assert json.loads((exported / "execution_receipt.json").read_text()) == result
 
@@ -148,6 +153,7 @@ def test_lost_worker_keeps_confirmed_progress_without_callbacks(
         session.run(lab.compile(exp), progress=snapshots.append)
     (file,) = tmp_path.glob("run_*/execution_receipt.json")
     receipt = json.loads(file.read_text(encoding="utf-8"))
+    assert receipt["run_dir"] == str(file.parent)
     assert receipt["execution_state"] == "unknown"
     assert receipt["completed_shots"] == [{"point": 0, "shot": 0}]
     assert receipt["timing"]["completed_shots"] == 1

@@ -68,7 +68,8 @@ def _lines(snapshot, since_update=0.0):
     timing = f"已用 {_seconds(elapsed)}"
     if p["status"] == "running":
         timing += f" · 预计剩余 {_seconds(eta)}"
-    return [f"{p['name']} · {counts}", " · ".join(where), stage, timing]
+    label = "[离线模拟] " if p.get("execution_mode") == "emulation" else ""
+    return [f"{label}{p['name']} · {counts}", " · ".join(where), stage, timing]
 
 
 class _CellDisplay:
@@ -256,6 +257,8 @@ class RunProgress:
     def _eta(self, elapsed):
         if self.status != "running":
             return 0.0 if self.status == "completed" else None
+        if self.mode == "emulation":
+            return None
         if not self.count:
             total = self.estimate["estimated_total_s"]
             return None if total is None else max(0, total - elapsed)
@@ -293,6 +296,7 @@ class RunProgress:
         point = self.point
         snapshot = {
             "name": self.compiled.name,
+            "execution_mode": self.mode,
             "status": self.status,
             "stage": self.stage_name,
             "point": point,
@@ -343,6 +347,8 @@ class RunProgress:
         committed = time.monotonic() - self.started
         self.status, self.stage_name, self.site = "completed", "completed", None
         self._publish()
+        if self.mode == "emulation":
+            return  # Simulated shots do not measure device or callback costs.
         timing = receipt["timing"]
         try:
             profile = {

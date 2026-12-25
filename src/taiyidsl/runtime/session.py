@@ -62,11 +62,12 @@ class HardwareSession:
     another experiment runner.
     """
 
-    def __init__(self, lab):
+    def __init__(self, lab, *, configure_awg_clocks=False):
         if lab.emulation:
             raise RuntimeError("HardwareSession is unavailable in emulation mode")
         if not hasattr(lab.setup, "_device_db"):
             raise ValueError("Hardware sessions require a database-backed DeviceSetup")
+        self._configure_awg_clocks = configure_awg_clocks
         self.lab = copy.copy(lab)
         self.lab.setup = copy.deepcopy(lab.setup)
         self.lab.signal_map = copy.deepcopy(lab.signal_map)
@@ -128,6 +129,8 @@ class HardwareSession:
             else None,
             "addresses": setup._spectrum_addresses,
         }
+        if self._configure_awg_clocks:
+            request["configure_awg_clocks"] = True
         config = self.directory / "connection.json"
         config.write_text(json.dumps(request, indent=2), encoding="utf-8")
         self._stderr = (self.directory / "worker.log").open("w", encoding="utf-8")

@@ -14,7 +14,7 @@ from contextlib import contextmanager
 from pathlib import Path
 
 from .._artifact_io import atomic_json, canonical_bytes
-from ..config.spectrum import EXTERNAL_REFERENCE, hybrid_output_basis
+from ..config.spectrum import EXTERNAL_REFERENCE, SETPOINTS_ONLY, hybrid_output_basis
 from ..host_calls import HostCallSchedule, missing_binding_message
 from ..sample_assets import expand_sample_manifest
 from ._cleanup import run_cleanup
@@ -191,6 +191,21 @@ class Worker:
         from .spectrum.awg import SpcmAdapter, SpectrumRunner, _check_clock
         from .spectrum.dds import SpcmDDSAdapter
 
+        groups = (self.config.get("spectrum") or {}).get("groups", {})
+        configure = self.config.get("configure_awg_clocks") is True
+        if configure and (
+            not groups
+            or any(
+                group.get("output_basis") != SETPOINTS_ONLY
+                or card.get("mode", "awg") != "awg"
+                or card.get("clock_policy", EXTERNAL_REFERENCE) != EXTERNAL_REFERENCE
+                for group in groups.values()
+                for card in group["cards"].values()
+            )
+        ):
+            raise ValueError(
+                "Clock setup requires external_reference AWGs with setpoints_only"
+            )
         device_file = self.directory / "device_db_snapshot.py"
         device_file.write_text(
             "device_db = " + pprint.pformat(self.config["device_db"]) + "\n",
@@ -203,7 +218,7 @@ class Worker:
             raise ValueError("Hardware connection requires a real ARTIQ core host")
         core.comm.check_system_info()
         observed = {}
-        for group in (self.config.get("spectrum") or {}).get("groups", {}).values():
+        for group in groups.values():
             for uid, contract in group["cards"].items():
                 adapter_type = (
                     SpcmDDSAdapter
@@ -221,7 +236,10 @@ class Worker:
                         raise ValueError(f"{uid}: connected {key} differs from spec_db")
                 if actual["is_demo"]:
                     raise ValueError(f"{uid}: a physical Spectrum card is required")
-                _check_clock(uid, contract, actual)
+                if not configure:
+                    _check_clock(uid, contract, actual)
+                elif not actual["sequence_available"]:
+                    raise ValueError(f"{uid}: AWG sequence mode unavailable")
                 if contract.get("mode", "awg") == "dds" and (
                     not actual.get("dds_available")
                     or not actual.get("dds20_available")
@@ -230,6 +248,25 @@ class Worker:
                 ):
                     raise ValueError(f"{uid}: native DDS20 topology/capacity required")
                 observed[uid] = actual
+        if configure:
+            # Check all identities before any writes. Keep the same handles
+            # through playback: reopening a card can restore internal PLL.
+            contracts = {
+                uid: card
+                for group in groups.values()
+                for uid, card in group["cards"].items()
+            }
+            for uid, contract in contracts.items():
+                actual = observed[uid]
+                if (
+                    actual["clock_mode"] != EXTERNAL_REFERENCE
+                    or actual["reference_clock_hz"] != contract["reference_clock_hz"]
+                    or actual["sample_rate_hz"] != contract["sample_rate_hz"]
+                ):
+                    self.adapters[uid].configure_for_calibration(contract)
+            for uid, contract in contracts.items():
+                observed[uid] = self.adapters[uid].probe()
+                _check_clock(uid, contract, observed[uid])
         self.runner = SpectrumRunner(self.adapters)
         return {
             "connected": True,

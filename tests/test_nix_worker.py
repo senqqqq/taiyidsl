@@ -244,3 +244,20 @@ def test_nix_session(tmp_path, monkeypatch, case, error):
         assert "dma" in log and "start" not in log
     if case == "bench_drift":
         assert "initialize_devices" in log and not {"dma", "start"}.intersection(log)
+
+
+@pytest.mark.skipif(
+    not os.getenv("TAIYIDSL_TEST_NIX_PYTHON"), reason="requires the built Nix worker"
+)
+@pytest.mark.parametrize("basis", ["measured", "setpoints_only"])
+def test_clock_setup_is_explicit_and_only_for_setpoints(tmp_path, monkeypatch, basis):
+    launcher, events = isolated_launcher(tmp_path, monkeypatch, "success")
+    lab, _ = build(launcher, False, output_basis=basis)
+    if basis == "measured":
+        with pytest.raises(RuntimeError, match="setpoints_only"):
+            lab.connect(configure_awg_clocks=True)
+        assert not events.exists() or "open" not in events.read_text().splitlines()
+    else:
+        with lab.connect(configure_awg_clocks=True) as session:
+            assert session.observed["cards"]["A"]["reference_clock_hz"] == 125_000_000
+        assert "clock_write" not in events.read_text().splitlines()

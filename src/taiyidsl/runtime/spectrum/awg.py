@@ -153,7 +153,7 @@ def _check_clock(card_id, contract, observed):
         raise SpectrumRuntimeError(
             f"{card_id}: Clock setup changed or not configured: expected {expected}; "
             f"read back {actual}. Set the clock on the stopped, exclusive card; "
-            "connect/run does not switch clocks."
+            "Default connect and run do not switch clocks."
         )
 
 

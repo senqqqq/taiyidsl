@@ -154,7 +154,8 @@ def test_external_setpoints_cannot_replace_a_strict_compiled_contract():
 @pytest.mark.skipif(
     not os.getenv("TAIYIDSL_TEST_NIX_PYTHON"), reason="requires the built Nix worker"
 )
-def test_nix_dual_tutorial_session(tmp_path, monkeypatch, tutorial):
+@pytest.mark.parametrize("external", [False, True])
+def test_nix_dual_tutorial_session(tmp_path, monkeypatch, tutorial, external):
     launcher, events = isolated_launcher(tmp_path, monkeypatch, "dual_tutorial")
     db = {
         **tutorial["devices"],
@@ -163,8 +164,16 @@ def test_nix_dual_tutorial_session(tmp_path, monkeypatch, tutorial):
             "arguments": {"ref_period": 1e-9, "host": "unit-test.invalid"},
         },
     }
+    spec_db = tutorial["spec_db"]
+    if external:
+        spec_db = {
+            name: dict(
+                spec, clock_policy="external_reference", reference_clock_hz=10_000_000
+            )
+            for name, spec in spec_db.items()
+        }
     setup = DeviceSetup.from_descriptor(
-        tutorial["descriptor"], device_db=db, spec_db=tutorial["spec_db"]
+        tutorial["descriptor"], device_db=db, spec_db=spec_db
     )
     lab = LabConfig(
         setup,
@@ -173,7 +182,11 @@ def test_nix_dual_tutorial_session(tmp_path, monkeypatch, tutorial):
         emulation=False,
     )
     compiled = lab.compile(tutorial["exp"])
-    with lab.connect() as session:
+    with lab.connect(configure_awg_clocks=external) as session:
+        if external:
+            for info in session.observed["cards"].values():
+                assert info["clock_mode"] == "external_reference"
+                assert info["reference_clock_hz"] == 10_000_000
         receipt = session.run(compiled)
     assert receipt["completed_shots"] == [{"point": 0, "shot": 0}]
     assert receipt["physical_acceptance"] == "not_verified"
@@ -184,4 +197,10 @@ def test_nix_dual_tutorial_session(tmp_path, monkeypatch, tutorial):
     }
     log = events.read_text().splitlines()
     assert log.count("point_0") == 1 and log[: log.index("point_0")].count("start") == 2
+    assert log.count("open") == 2
     assert log.count("close") == 2 and log[-1] == "closed core"
+    assert log.count("clock_write") == (6 if external else 0)
+    if external:
+        assert log[: log.index("clock_write")].count("open") == 2
+        assert log.index("close") > log.index("point_0")
+        assert all(card["reference_clock_hz"] == 10_000_000 for card in cards.values())

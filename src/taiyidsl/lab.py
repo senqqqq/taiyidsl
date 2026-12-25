@@ -168,22 +168,28 @@ class LabConfig:
             )
         return setup
 
-    def connect(self):
+    def connect(self, *, configure_awg_clocks=False):
         """Open an explicit hardware session; compilation always stays offline.
 
         ARTIQ sessions own a separate worker. A standalone Spectrum session
         opens the selected card directly with the optional Spectrum SDK.
+        Opt in only for stopped, exclusive external-reference AWGs playing
+        setpoints. Clock setup can stop outputs and invalidate calibration.
         """
         if self.emulation:
             raise RuntimeError("emulation=True permits offline compilation only")
         backend = self.backend if isinstance(self.backend, str) else self.backend.name
+        if not isinstance(configure_awg_clocks, bool):
+            raise TypeError("configure_awg_clocks must be a boolean")
+        if configure_awg_clocks and backend != "artiq_spectrum":
+            raise ValueError("configure_awg_clocks requires artiq_spectrum")
         if backend == "spectrum":
             from .runtime.spectrum.standalone import StandaloneSpectrumSession
 
             return StandaloneSpectrumSession(self).open()
         from .runtime.session import HardwareSession
 
-        return HardwareSession(self).open()
+        return HardwareSession(self, configure_awg_clocks=configure_awg_clocks).open()
 
     def describe(self):
         """Inspect the offline authoring configuration without opening hardware.

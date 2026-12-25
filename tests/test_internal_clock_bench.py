@@ -67,7 +67,9 @@ def test_bench_rejects_incompatible_declarations():
         with pytest.raises(ValueError, match="without a reference"):
             SpectrumCard(**opts, **extra)
     with pytest.raises(ValueError, match="125 MHz"):
-        SpectrumCard("101", reference_clock_hz=10_000_000)
+        SpectrumCard("101", reference_clock_hz=10_000_001)
+    with pytest.raises(ValueError, match="DDS requires a 125 MHz"):
+        SpectrumCard("101", mode="dds", reference_clock_hz=10_000_000)
     with pytest.raises(ValueError, match="Unknown Spectrum clock_policy"):
         SpectrumCard("101", clock_policy="any")
     group = SpectrumGroup(
@@ -107,6 +109,30 @@ def test_wrong_clock_never_sets_up_or_switches(mode, rate):
     with pytest.raises(SpectrumRuntimeError, match="not for internal PLL"):
         adapter.configure_for_calibration(spec)
     assert sdk.log == [("open",)]
+
+
+def test_10_mhz_awg_reference_is_explicit_and_preserves_sample_timing():
+    _, default = build("unused", False, output_basis="setpoints_only")
+    _, compiled = build(
+        "unused", False, output_basis="setpoints_only", reference_clock_hz=10_000_000
+    )
+    old, new = card_entry(default), card_entry(compiled)
+    spec = new["contract"]
+    assert spec["reference_clock_hz"] == 10_000_000
+    assert hardware_fingerprint(old["contract"]) != hardware_fingerprint(spec)
+    for key in ("pulses", "segments", "steps", "physical_duration_samples"):
+        assert old["program"][key] == new["program"][key]
+
+    sdk = FakeSdk()
+    adapter = SpcmAdapter("101", sdk=sdk)
+    with pytest.raises(SpectrumRuntimeError, match="Clock setup changed"):
+        adapter.configure(spec)  # Still configured for 125 MHz.
+    assert sdk.log == [("open",)]
+    sdk.clock["mode"] = sdk.SPC_CM_INTPLL
+    observed = adapter.configure_for_calibration(spec)
+    assert observed["clock_mode"] == "external_reference"
+    assert observed["reference_clock_hz"] == 10_000_000
+    assert observed["sample_rate_hz"] == 1_250_000_000
 
 
 def test_external_default_does_not_fall_back_to_internal_pll():
